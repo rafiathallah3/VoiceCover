@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- Studio graphite tile -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#18181B"/>
+  <!-- Three architectural voice-spectrum bars -->
+  <rect x="14.5" y="21" width="7" height="22" rx="3.5" fill="#F7F7F5"/>
+  <rect x="28.5" y="13" width="7" height="38" rx="3.5" fill="#F7F7F5"/>
+  <rect x="42.5" y="25" width="7" height="18" rx="3.5" fill="#F7F7F5"/>
+  <!-- Precision hardware LED indicator -->
+  <circle cx="46" cy="17" r="3.25" fill="#FF4D2E"/>
+  <!-- Cutout channel separating raw voice from acoustic veil -->
+  <path d="M18 46.5 L35.5 29 L57 40 L57 50 C57 54.4 53.4 58 49 58 L22 58 Z" fill="#18181B"/>
+  <!-- Signal-vermilion acoustic veil / cover plane forming subtle V-notch -->
+  <path d="M22.5 52 L35.5 34.5 L53 43.5 L53 48 C53 50.8 50.8 53 48 53 L23.5 53 C22.4 53 21.8 52.7 22.5 52 Z" fill="#FF4D2E"/>
+</svg>

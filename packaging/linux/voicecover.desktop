@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=VoiceCover
+GenericName=Real-Time Voice Filter Studio
+Comment=Low-latency real-time voice changer and noise cancellation for Discord, games, and calls
+Icon=voicecover
+Exec=voicecover
+Terminal=false
+Categories=AudioVideo;Audio;Utility;
+Keywords=voice;changer;filter;microphone;pipewire;discord;rnnoise;
+StartupWMClass=voicecover
+StartupNotify=false

@@ -1,0 +1,42 @@
+# Maintainer: rafi3
+pkgname=voicecover
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Native low-latency real-time voice filter studio for Linux and Windows (GPUI Rust)"
+arch=('x86_64')
+url="https://github.com/rafiathallah3/VoiceCover"
+license=('MIT')
+depends=(
+    'libxkbcommon'
+    'libxkbcommon-x11'
+    'wayland'
+    'libx11'
+    'vulkan-icd-loader'
+    'fontconfig'
+    'freetype2'
+    'libpulse'
+    'pipewire-pulse'
+    'dbus'
+)
+makedepends=('cargo')
+source=()
+
+build() {
+    cd "$startdir/../.."
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    cargo build --release
+}
+
+check() {
+    cd "$startdir/../.."
+    cargo test --release
+}
+
+package() {
+    cd "$startdir/../.."
+    install -Dm755 "target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+    install -Dm644 "assets/logo.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/$pkgname.svg"
+    install -Dm644 "assets/icon-256.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/$pkgname.png"
+    install -Dm644 "packaging/linux/$pkgname.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
+}

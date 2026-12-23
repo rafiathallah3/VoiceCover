@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- Monochrome graphite base layer for GPUI two-tone vector stacking -->
+  <path fill-rule="evenodd" clip-rule="evenodd" d="M16 2 H48 C55.732 2 62 8.268 62 16 V48 C62 55.732 55.732 62 48 62 H16 C8.268 62 2 55.732 2 48 V16 C2 8.268 8.268 2 16 2 Z M18 21 C16.067 21 14.5 22.567 14.5 24.5 V39.5 C14.5 41.433 16.067 43 18 43 C19.933 43 21.5 41.433 21.5 39.5 V24.5 C21.5 22.567 19.933 21 18 21 Z M32 13 C30.067 13 28.5 14.567 28.5 16.5 V33.5 L35.5 28.5 V16.5 C35.5 14.567 33.933 13 32 13 Z M46 25 C44.067 25 42.5 26.567 42.5 28.5 V33.5 L49.5 37 V28.5 C49.5 26.567 47.933 25 46 25 Z" fill="currentColor"/>
+</svg>

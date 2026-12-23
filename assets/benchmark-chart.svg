@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 470" width="1160" height="470" fill="none">
+  <!-- Outer Studio Hardware Card -->
+  <rect x="4" y="4" width="1152" height="462" rx="18" fill="#F7F7F5" stroke="#E4E4E0" stroke-width="2"/>
+
+  <!-- Header -->
+  <text x="32" y="42" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="20" font-weight="800" fill="#18181B">Performance Comparison — VoiceCover vs. Desktop Voice Changers</text>
+  <text x="32" y="64" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12.5" font-weight="500" fill="#71717A">VoiceCover measured locally (Intel i5-12450H · RTX 4060 Laptop · PipeWire 1.6.12); competitor bars show published/typical desktop footprints.</text>
+
+  <!-- Panel 1: Background RAM Footprint (Left) -->
+  <g transform="translate(32, 86)">
+    <rect x="0" y="0" width="536" height="352" rx="12" fill="#FFFFFF" stroke="#E4E4E0" stroke-width="1.2"/>
+    <text x="20" y="30" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11" font-weight="700" letter-spacing="0.7" fill="#71717A">ACTIVE BACKGROUND RAM FOOTPRINT (MB · LOWER IS BETTER)</text>
+    <line x1="20" y1="42" x2="516" y2="42" stroke="#F0F0EC" stroke-width="1"/>
+
+    <!-- Row 1: VoiceCover Tray DSP -->
+    <text x="20" y="76" font-family="Inter, sans-serif" font-size="13" font-weight="700" fill="#18181B">VoiceCover (Tray DSP)</text>
+    <rect x="20" y="86" width="430" height="22" rx="6" fill="#F4F4F0"/>
+    <rect x="20" y="86" width="16" height="22" rx="6" fill="#FF4D2E"/>
+    <text x="460" y="102" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="700" fill="#FF4D2E">32.9 MB</text>
+
+    <!-- Row 2: Clownfish -->
+    <text x="20" y="136" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#52525B">Clownfish (Windows only)</text>
+    <rect x="20" y="146" width="430" height="22" rx="6" fill="#F4F4F0"/>
+    <rect x="20" y="146" width="22" height="22" rx="6" fill="#A1A1AA"/>
+    <text x="460" y="162" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="600" fill="#52525B">~45 MB</text>
+
+    <!-- Row 3: EasyEffects -->
+    <text x="20" y="196" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#52525B">EasyEffects (Linux only)</text>
+    <rect x="20" y="206" width="430" height="22" rx="6" fill="#F4F4F0"/>
+    <rect x="20" y="206" width="44" height="22" rx="6" fill="#A1A1AA"/>
+    <text x="460" y="222" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="600" fill="#52525B">~120 MB</text>
+
+    <!-- Row 4: Voicemod -->
+    <text x="20" y="256" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#52525B">Voicemod (Electron · Win/Mac)</text>
+    <rect x="20" y="266" width="430" height="22" rx="6" fill="#F4F4F0"/>
+    <rect x="20" y="266" width="132" height="22" rx="6" fill="#71717A"/>
+    <text x="460" y="282" font-family="JetBrains Mono, monospace" font-size="12.5" font-weight="600" fill="#52525B">~450 MB</text>
+
+    <!-- Row 5: W-Okada RVC -->
+    <text x="20" y="316" font-family="Inter, sans-serif" font-size="13" font-weight="600" fill="#52525B">W-Okada RVC (Python / PyTorch)</text>
+    <rect x="20" y="326" width="430" height="16" rx="5" fill="#F4F4F0"/>
+    <rect x="20" y="326" width="410" height="16" rx="5" fill="#3F3F46"/>
+    <text x="456" y="339" font-family="JetBrains Mono, monospace" font-size="12" font-weight="600" fill="#52525B">~1.8 GB</text>
+  </g>
+
+  <!-- Panel 2 (Top Right): Pure-Rust DSP Frame Compute -->
+  <g transform="translate(592, 86)">
+    <rect x="0" y="0" width="536" height="196" rx="12" fill="#FFFFFF" stroke="#E4E4E0" stroke-width="1.2"/>
+    <text x="20" y="30" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11" font-weight="700" letter-spacing="0.7" fill="#71717A">VOICECOVER DSP COMPUTE (MS PER 10 MS FRAME · LOWER IS BETTER)</text>
+    <line x1="20" y1="42" x2="516" y2="42" stroke="#F0F0EC" stroke-width="1"/>
+
+    <!-- Clean Studio -->
+    <text x="20" y="68" font-family="Inter, sans-serif" font-size="12.5" font-weight="600" fill="#18181B">Clean Studio + RNNoise</text>
+    <rect x="200" y="55" width="220" height="18" rx="5" fill="#F4F4F0"/>
+    <rect x="200" y="55" width="84" height="18" rx="5" fill="#10B981"/>
+    <text x="430" y="69" font-family="JetBrains Mono, monospace" font-size="12" font-weight="700" fill="#065F46">0.051 ms</text>
+
+    <!-- 2014 Lobby Mic -->
+    <text x="20" y="102" font-family="Inter, sans-serif" font-size="12.5" font-weight="600" fill="#18181B">2014 Lobby Mic</text>
+    <rect x="200" y="89" width="220" height="18" rx="5" fill="#F4F4F0"/>
+    <rect x="200" y="89" width="92" height="18" rx="5" fill="#FF4D2E"/>
+    <text x="430" y="103" font-family="JetBrains Mono, monospace" font-size="12" font-weight="700" fill="#18181B">0.055 ms</text>
+
+    <!-- Kid Voice -->
+    <text x="20" y="136" font-family="Inter, sans-serif" font-size="12.5" font-weight="600" fill="#18181B">Kid Voice (STFT Pitch)</text>
+    <rect x="200" y="123" width="220" height="18" rx="5" fill="#F4F4F0"/>
+    <rect x="200" y="123" width="176" height="18" rx="5" fill="#18181B"/>
+    <text x="430" y="137" font-family="JetBrains Mono, monospace" font-size="12" font-weight="700" fill="#18181B">0.107 ms</text>
+
+    <!-- Demon / Cave -->
+    <text x="20" y="170" font-family="Inter, sans-serif" font-size="12.5" font-weight="600" fill="#18181B">Demon / Cave (Full FX)</text>
+    <rect x="200" y="157" width="220" height="18" rx="5" fill="#F4F4F0"/>
+    <rect x="200" y="157" width="196" height="18" rx="5" fill="#18181B"/>
+    <text x="430" y="171" font-family="JetBrains Mono, monospace" font-size="12" font-weight="700" fill="#18181B">0.119 ms</text>
+  </g>
+
+  <!-- Panel 3 (Bottom Right): Neural RVC v2 GPU Latency -->
+  <g transform="translate(592, 300)">
+    <rect x="0" y="0" width="536" height="138" rx="12" fill="#FFFFFF" stroke="#E4E4E0" stroke-width="1.2"/>
+    <text x="20" y="28" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11" font-weight="700" letter-spacing="0.7" fill="#71717A">NEURAL RVC v2 GPU HOP TIME (RTX 4060 · 90 MS BUDGET)</text>
+    <line x1="20" y1="40" x2="516" y2="40" stroke="#F0F0EC" stroke-width="1"/>
+
+    <!-- VoiceCover Rust ORT CUDA 13 -->
+    <text x="20" y="68" font-family="Inter, sans-serif" font-size="12.5" font-weight="700" fill="#18181B">VoiceCover (Rust ORT · RMVPE)</text>
+    <rect x="242" y="55" width="196" height="18" rx="5" fill="#F4F4F0"/>
+    <rect x="242" y="55" width="56" height="18" rx="5" fill="#FF4D2E"/>
+    <text x="448" y="69" font-family="JetBrains Mono, monospace" font-size="12" font-weight="700" fill="#FF4D2E">20.8 ms</text>
+
+    <!-- W-Okada PyTorch CUDA -->
+    <text x="20" y="106" font-family="Inter, sans-serif" font-size="12.5" font-weight="600" fill="#52525B">W-Okada RVC (PyTorch · RMVPE)</text>
+    <rect x="242" y="93" width="196" height="18" rx="5" fill="#F4F4F0"/>
+    <rect x="242" y="93" width="175" height="18" rx="5" fill="#71717A"/>
+    <text x="448" y="107" font-family="JetBrains Mono, monospace" font-size="12" font-weight="600" fill="#52525B">~65 ms</text>
+  </g>
+</svg>

@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" fill="none">
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#D6D6D0"/>
+    </pattern>
+    <linearGradient id="veilGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FF4D2E" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#FF4D2E" stop-opacity="0.03"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Studio Hardware Chassis -->
+  <rect x="4" y="4" width="1192" height="332" rx="20" fill="#F7F7F5" stroke="#E4E4E0" stroke-width="2"/>
+  <rect x="6" y="6" width="1188" height="328" rx="18" fill="url(#grid)" opacity="0.55"/>
+
+  <!-- Top-left live hardware pill -->
+  <rect x="52" y="38" width="218" height="28" rx="14" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <circle cx="70" cy="52" r="4.5" fill="#10B981"/>
+  <text x="84" y="56.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.6" fill="#065F46">VIRTUAL MIC READY · 48 kHz</text>
+
+  <!-- Acoustic Veil Monogram Logo (scaled 1.375x from 64x64 -> 88x88) -->
+  <g transform="translate(52, 92) scale(1.375)">
+    <rect x="2" y="2" width="60" height="60" rx="14" fill="#18181B"/>
+    <rect x="14.5" y="21" width="7" height="22" rx="3.5" fill="#F7F7F5"/>
+    <rect x="28.5" y="13" width="7" height="38" rx="3.5" fill="#F7F7F5"/>
+    <rect x="42.5" y="25" width="7" height="18" rx="3.5" fill="#F7F7F5"/>
+    <circle cx="46" cy="17" r="3.25" fill="#FF4D2E"/>
+    <path d="M18 46.5 L35.5 29 L57 40 L57 50 C57 54.4 53.4 58 49 58 L22 58 Z" fill="#18181B"/>
+    <path d="M22.5 52 L35.5 34.5 L53 43.5 L53 48 C53 50.8 50.8 53 48 53 L23.5 53 C22.4 53 21.8 52.7 22.5 52 Z" fill="#FF4D2E"/>
+  </g>
+
+  <!-- Wordmark & Tagline -->
+  <text x="162" y="138" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="52" font-weight="800" letter-spacing="-1.5" fill="#18181B">VoiceCover</text>
+  <text x="164" y="170" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="15.5" font-weight="500" fill="#52525B">Native real-time voice filter studio for Linux &amp; Windows</text>
+
+  <!-- Hardware Spec Pills -->
+  <g transform="translate(52, 214)">
+    <rect x="0" y="0" width="128" height="32" rx="8" fill="#18181B"/>
+    <text x="64" y="20.5" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="700" letter-spacing="0.4" fill="#F7F7F5">RUST + GPUI</text>
+
+    <rect x="138" y="0" width="176" height="32" rx="8" fill="#FFFFFF" stroke="#E4E4E0" stroke-width="1.2"/>
+    <text x="226" y="20.5" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#18181B">ZERO-ALLOC 48kHz DSP</text>
+
+    <rect x="324" y="0" width="184" height="32" rx="8" fill="#FFFFFF" stroke="#E4E4E0" stroke-width="1.2"/>
+    <text x="416" y="20.5" text-anchor="middle" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" font-weight="600" fill="#18181B">ONNX RVC v2 · CUDA 13</text>
+  </g>
+
+  <!-- Subtle bottom caption -->
+  <text x="52" y="294" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="500" fill="#71717A">PIPEWIRE VIRTUAL MIC  ·  WASAPI / VB-CABLE  ·  RNNOISE  ·  HEAR MYSELF</text>
+
+  <!-- Right-side Studio Signal Module Card -->
+  <g transform="translate(692, 38)">
+    <rect x="0" y="0" width="456" height="264" rx="14" fill="#FFFFFF" stroke="#E4E4E0" stroke-width="1.5"/>
+
+    <!-- Card header -->
+    <text x="22" y="30" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" letter-spacing="0.8" fill="#71717A">REAL-TIME SIGNAL MONITOR</text>
+    <rect x="352" y="15" width="82" height="22" rx="6" fill="#FFF1EE" stroke="#FFD2C8" stroke-width="1"/>
+    <circle cx="365" cy="26" r="3.5" fill="#FF4D2E"/>
+    <text x="375" y="30" font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10.5" font-weight="700" fill="#D9381E">ACTIVE</text>
+
+    <line x1="22" y1="46" x2="434" y2="46" stroke="#F0F0EC" stroke-width="1"/>
+
+    <!-- Acoustic Spectrum Bars + Signal Veil Overlay -->
+    <g transform="translate(26, 62)">
+      <!-- Subtle horizontal reference lines -->
+      <line x1="0" y1="22" x2="404" y2="22" stroke="#F4F4F0" stroke-width="1" stroke-dasharray="3 3"/>
+      <line x1="0" y1="54" x2="404" y2="54" stroke="#F4F4F0" stroke-width="1" stroke-dasharray="3 3"/>
+      <line x1="0" y1="86" x2="404" y2="86" stroke="#F4F4F0" stroke-width="1" stroke-dasharray="3 3"/>
+
+      <!-- Spectrum bars -->
+      <rect x="4"   y="64" width="10" height="36" rx="5" fill="#E4E4E0"/>
+      <rect x="22"  y="48" width="10" height="52" rx="5" fill="#D4D4CE"/>
+      <rect x="40"  y="32" width="10" height="68" rx="5" fill="#18181B"/>
+      <rect x="58"  y="18" width="10" height="82" rx="5" fill="#18181B"/>
+      <rect x="76"  y="40" width="10" height="60" rx="5" fill="#18181B"/>
+      <rect x="94"  y="26" width="10" height="74" rx="5" fill="#18181B"/>
+      <rect x="112" y="10" width="10" height="90" rx="5" fill="#18181B"/>
+      <rect x="130" y="28" width="10" height="72" rx="5" fill="#18181B"/>
+      <rect x="148" y="46" width="10" height="54" rx="5" fill="#18181B"/>
+      <rect x="166" y="20" width="10" height="80" rx="5" fill="#FF4D2E"/>
+      <rect x="184" y="6"  width="10" height="94" rx="5" fill="#FF4D2E"/>
+      <rect x="202" y="24" width="10" height="76" rx="5" fill="#FF4D2E"/>
+      <rect x="220" y="38" width="10" height="62" rx="5" fill="#FF4D2E"/>
+      <rect x="238" y="16" width="10" height="84" rx="5" fill="#FF4D2E"/>
+      <rect x="256" y="34" width="10" height="66" rx="5" fill="#FF4D2E"/>
+      <rect x="274" y="50" width="10" height="50" rx="5" fill="#18181B"/>
+      <rect x="292" y="36" width="10" height="64" rx="5" fill="#18181B"/>
+      <rect x="310" y="22" width="10" height="78" rx="5" fill="#18181B"/>
+      <rect x="328" y="44" width="10" height="56" rx="5" fill="#18181B"/>
+      <rect x="346" y="56" width="10" height="44" rx="5" fill="#D4D4CE"/>
+      <rect x="364" y="68" width="10" height="32" rx="5" fill="#E4E4E0"/>
+      <rect x="382" y="76" width="10" height="24" rx="5" fill="#E4E4E0"/>
+
+      <!-- Acoustic Veil envelope curve -->
+      <path d="M 4 92 C 70 88, 120 42, 190 22 C 250 6, 310 58, 392 84 L 392 102 L 4 102 Z" fill="url(#veilGrad)"/>
+      <path d="M 4 92 C 70 88, 120 42, 190 22 C 250 6, 310 58, 392 84" stroke="#FF4D2E" stroke-width="2.2" stroke-linecap="round"/>
+    </g>
+
+    <!-- Measured Telemetry Strip -->
+    <line x1="22" y1="184" x2="434" y2="184" stroke="#F0F0EC" stroke-width="1"/>
+    <g transform="translate(22, 198)">
+      <rect x="0" y="0" width="96" height="48" rx="8" fill="#F7F7F5"/>
+      <text x="10" y="18" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.5" font-weight="600" fill="#71717A">DSP FRAME</text>
+      <text x="10" y="38" font-family="Inter, sans-serif" font-size="15" font-weight="800" fill="#18181B">0.055 ms</text>
+
+      <rect x="105" y="0" width="96" height="48" rx="8" fill="#F7F7F5"/>
+      <text x="115" y="18" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.5" font-weight="600" fill="#71717A">TRAY RAM</text>
+      <text x="115" y="38" font-family="Inter, sans-serif" font-size="15" font-weight="800" fill="#18181B">32.9 MB</text>
+
+      <rect x="210" y="0" width="98" height="48" rx="8" fill="#F7F7F5"/>
+      <text x="220" y="18" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.5" font-weight="600" fill="#71717A">RVC CUDA</text>
+      <text x="220" y="38" font-family="Inter, sans-serif" font-size="15" font-weight="800" fill="#FF4D2E">20.8 ms</text>
+
+      <rect x="317" y="0" width="95" height="48" rx="8" fill="#ECFDF5"/>
+      <text x="327" y="18" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.5" font-weight="600" fill="#047857">DSP VRAM</text>
+      <text x="327" y="38" font-family="Inter, sans-serif" font-size="15" font-weight="800" fill="#065F46">0 MiB</text>
+    </g>
+  </g>
+</svg>

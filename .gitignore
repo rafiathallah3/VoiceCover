@@ -1,0 +1,9 @@
+/target
+/Cargo.lock.bak
+**/*.rs.bk
+*.wav
+*.pkg.tar.zst
+packaging/arch/pkg
+packaging/arch/src
+.DS_Store
+Thumbs.db

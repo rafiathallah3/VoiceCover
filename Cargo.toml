@@ -1,0 +1,62 @@
+[package]
+name = "voicecover"
+version = "0.1.0"
+edition = "2024"
+description = "VoiceCover — Native low-latency real-time voice filter studio for Linux and Windows"
+license = "MIT"
+readme = "README.md"
+
+[[bin]]
+name = "voicecover"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "0.3"
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+directories = "6"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ctrlc = "3"
+arc-swap = "1"
+
+# Pure-Rust Real-Time Audio DSP
+nnnoiseless = "0.5"
+rustfft = "6"
+rtrb = "0.4"
+
+# Native Neural Voice Conversion (ONNX Runtime) & Model Downloader
+ndarray = "0.17"
+half = "2"
+ureq = "3"
+
+# Image decoding for tray icons
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
+ort = { version = "=2.0.0-rc.15", features = ["download-binaries", "cuda", "half"] }
+libpulse-binding = "2.30"
+libpulse-simple-binding = "2.29"
+ksni = { version = "0.3", features = ["blocking"] }
+global-hotkey = "0.11"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+gpui_platform = "0.3"
+ort = { version = "=2.0.0-rc.15", features = ["download-binaries", "directml", "cuda", "half"] }
+cpal = "0.18"
+tray-icon = "0.29"
+global-hotkey = "0.11"
+winreg = "0.55"
+
+[dev-dependencies]
+hound = "3"
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

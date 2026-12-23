@@ -1,0 +1,66 @@
+name: Release VoiceCover (Linux & Windows)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-dev libxcb1-dev libfontconfig1-dev libfreetype6-dev \
+            libpulse-dev libasound2-dev libvulkan-dev pkg-config
+      - name: Run tests & build release
+        run: |
+          cargo test --release
+          cargo build --release
+      - name: Package Linux tarball
+        run: |
+          mkdir -p dist/voicecover-linux-x64
+          cp target/release/voicecover dist/voicecover-linux-x64/
+          cp assets/logo.svg assets/icon-256.png dist/voicecover-linux-x64/
+          cp packaging/linux/voicecover.desktop dist/voicecover-linux-x64/
+          tar -czf dist/voicecover-linux-x64.tar.gz -C dist voicecover-linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voicecover-linux-x64
+          path: dist/voicecover-linux-x64.tar.gz
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Run tests & build release
+        run: |
+          cargo test --release
+          cargo build --release
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/voicecover-windows-x64 | Out-Null
+          Copy-Item target/release/voicecover.exe dist/voicecover-windows-x64/
+          Copy-Item assets/icon.ico dist/voicecover-windows-x64/
+          Copy-Item README.md dist/voicecover-windows-x64/
+          Compress-Archive -Path dist/voicecover-windows-x64/* -DestinationPath dist/VoiceCover-Portable-x64.zip -Force
+      - name: Build Windows Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          iscc packaging/windows/voicecover.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voicecover-windows-x64
+          path: |
+            dist/VoiceCover-Setup-x64.exe
+            dist/VoiceCover-Portable-x64.zip

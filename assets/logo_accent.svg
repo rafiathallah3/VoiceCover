@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <!-- Monochrome signal-vermilion accent layer for GPUI two-tone vector stacking -->
+  <circle cx="46" cy="17" r="3.25" fill="currentColor"/>
+  <path d="M22.5 52 L35.5 34.5 L53 43.5 L53 48 C53 50.8 50.8 53 48 53 L23.5 53 C22.4 53 21.8 52.7 22.5 52 Z" fill="currentColor"/>
+</svg>
