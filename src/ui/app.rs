@@ -12,20 +12,22 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     AnyWindowHandle, App, ClipboardItem, Context, FocusHandle, FontWeight, Global,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions, div,
-    px, size, svg,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, PathPromptOptions,
+    Render, SharedString, StatefulInteractiveElement, Styled, Window, WindowBounds, WindowOptions,
+    div, px, size, svg,
 };
 use tracing::{info, warn};
 
 use crate::ai::catalog::{
     builtin_model_info, custom_models_dir, is_base_encoder_installed,
-    is_cuda_runtime_available, is_model_ready, is_rmvpe_installed,
+    is_cuda_runtime_available, is_model_index_installed, is_model_ready, is_rmvpe_installed,
 };
 use crate::ai::downloader::{
-    spawn_download_rmvpe, spawn_download_voice_model, spawn_install_linux_cuda_runtime,
+    open_custom_models_folder, spawn_download_model_index, spawn_download_rmvpe,
+    spawn_download_voice_model, spawn_import_local_model, spawn_import_model_url,
+    spawn_install_linux_cuda_runtime,
 };
-use crate::ai::{AiLatencyMode, AiRuntimeStatus};
+use crate::ai::{AiLatencyMode, AiRuntimeStatus, PitchCalibrationState};
 use crate::audio::{AudioDeviceList, AudioEngine, AudioMeters};
 use crate::config::AppConfig;
 use crate::dsp::{DspParams, VoiceCategory, VoicePreset};
@@ -51,6 +53,7 @@ enum TextFieldFocus {
     None,
     Search,
     CustomPresetName,
+    ModelUrl,
 }
 
 /// Process-wide live runtime owned outside any individual window so close-to-tray
@@ -378,10 +381,12 @@ pub struct VoiceCoverApp {
     category_filter: Option<VoiceCategory>,
     search_query: String,
     custom_name_input: String,
+    model_url_input: String,
     saving_custom: bool,
     focused_field: TextFieldFocus,
     focus_handle: FocusHandle,
     copied_hyprland: bool,
+    last_applied_cal_f0: Option<f32>,
     meters: AudioMeters,
 }
 
@@ -397,13 +402,37 @@ impl VoiceCoverApp {
                 cx.background_executor()
                     .timer(Duration::from_millis(50))
                     .await;
-                let meters = rt_poll
+                let (meters, cal_done) = rt_poll
                     .lock()
-                    .map(|r| r.meters())
-                    .unwrap_or_default();
+                    .map(|r| {
+                        let m = r.meters();
+                        let cal = r.engine.as_ref().map(|e| e.calibration_state());
+                        (m, cal)
+                    })
+                    .unwrap_or((AudioMeters::default(), None));
                 let alive = this
                     .update(cx, |view, cx| {
                         view.meters = meters;
+                        if let Some(PitchCalibrationState::Done {
+                            detected_f0_hz,
+                            recommended_st,
+                        }) = cal_done
+                        {
+                            let already_applied = view
+                                .last_applied_cal_f0
+                                .map(|prev| (prev - detected_f0_hz).abs() < 0.05)
+                                .unwrap_or(false);
+                            if !already_applied {
+                                view.last_applied_cal_f0 = Some(detected_f0_hz);
+                                if let Ok(mut r) = view.runtime.lock() {
+                                    r.config.ai_params.pitch_transpose = recommended_st;
+                                    r.push_dsp_state();
+                                    let _ = r.config.save();
+                                }
+                            }
+                        } else if matches!(cal_done, Some(PitchCalibrationState::Recording { .. })) {
+                            view.last_applied_cal_f0 = None;
+                        }
                         cx.notify();
                     })
                     .is_ok();
@@ -432,10 +461,12 @@ impl VoiceCoverApp {
             category_filter: initial_category,
             search_query: String::new(),
             custom_name_input: String::new(),
+            model_url_input: String::new(),
             saving_custom: false,
             focused_field: TextFieldFocus::None,
             focus_handle,
             copied_hyprland: false,
+            last_applied_cal_f0: None,
             meters: AudioMeters::default(),
         }
     }
@@ -446,9 +477,39 @@ impl VoiceCoverApp {
         }
 
         let key = ev.keystroke.key.as_str();
-        let target = match self.focused_field {
-            TextFieldFocus::Search => &mut self.search_query,
-            TextFieldFocus::CustomPresetName => &mut self.custom_name_input,
+
+        // Support Ctrl+V / Cmd+V paste for Model URL input
+        if (ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform)
+            && key.eq_ignore_ascii_case("v")
+        {
+            if let Some(item) = cx.read_from_clipboard() {
+                if let Some(text) = item.text() {
+                    let clean = text.trim();
+                    match self.focused_field {
+                        TextFieldFocus::ModelUrl => {
+                            let rem = 512usize.saturating_sub(self.model_url_input.len());
+                            self.model_url_input.push_str(&clean.chars().take(rem).collect::<String>());
+                        }
+                        TextFieldFocus::Search => {
+                            let rem = 36usize.saturating_sub(self.search_query.len());
+                            self.search_query.push_str(&clean.chars().take(rem).collect::<String>());
+                        }
+                        TextFieldFocus::CustomPresetName => {
+                            let rem = 36usize.saturating_sub(self.custom_name_input.len());
+                            self.custom_name_input.push_str(&clean.chars().take(rem).collect::<String>());
+                        }
+                        TextFieldFocus::None => {}
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
+
+        let (target, max_len) = match self.focused_field {
+            TextFieldFocus::Search => (&mut self.search_query, 36usize),
+            TextFieldFocus::CustomPresetName => (&mut self.custom_name_input, 36usize),
+            TextFieldFocus::ModelUrl => (&mut self.model_url_input, 512usize),
             TextFieldFocus::None => return,
         };
 
@@ -459,7 +520,7 @@ impl VoiceCoverApp {
             "escape" => {
                 if self.focused_field == TextFieldFocus::Search {
                     self.search_query.clear();
-                } else {
+                } else if self.focused_field == TextFieldFocus::CustomPresetName {
                     self.saving_custom = false;
                 }
                 self.focused_field = TextFieldFocus::None;
@@ -467,11 +528,13 @@ impl VoiceCoverApp {
             "enter" => {
                 if self.focused_field == TextFieldFocus::CustomPresetName {
                     self.commit_save_custom();
+                } else if self.focused_field == TextFieldFocus::ModelUrl {
+                    self.trigger_import_model_url(cx);
                 }
                 self.focused_field = TextFieldFocus::None;
             }
             "space" => {
-                if target.len() < 36 {
+                if target.len() < max_len && self.focused_field != TextFieldFocus::ModelUrl {
                     target.push(' ');
                 }
             }
@@ -479,12 +542,62 @@ impl VoiceCoverApp {
                 if let Some(ch) = &ev.keystroke.key_char {
                     if !ev.keystroke.modifiers.control && !ev.keystroke.modifiers.platform {
                         for c in ch.chars() {
-                            if !c.is_control() && target.len() < 36 {
+                            if !c.is_control() && target.len() < max_len {
                                 target.push(c);
                             }
                         }
                     }
                 }
+            }
+        }
+        cx.notify();
+    }
+
+    fn trigger_import_local_model(&mut self, cx: &mut Context<Self>) {
+        let rt = self.runtime.clone();
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select RVC v2 Model (.pth, .zip, or .onnx)".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await {
+                if let Some(path) = paths.into_iter().next() {
+                    if let Ok(r) = rt.lock() {
+                        if let Some(eng) = &r.engine {
+                            let slot = eng.ai_status_slot();
+                            let rt_cb = rt.clone();
+                            spawn_import_local_model(path, slot, move |new_id| {
+                                if let Ok(mut r2) = rt_cb.lock() {
+                                    r2.select_preset(&new_id);
+                                }
+                            });
+                        }
+                    }
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn trigger_import_model_url(&mut self, cx: &mut Context<Self>) {
+        let url = self.model_url_input.trim().to_string();
+        if url.is_empty() {
+            return;
+        }
+        let rt = self.runtime.clone();
+        if let Ok(r) = rt.lock() {
+            if let Some(eng) = &r.engine {
+                let slot = eng.ai_status_slot();
+                let rt_cb = rt.clone();
+                self.model_url_input.clear();
+                spawn_import_model_url(url, slot, move |new_id| {
+                    if let Ok(mut r2) = rt_cb.lock() {
+                        r2.select_preset(&new_id);
+                    }
+                });
             }
         }
         cx.notify();
@@ -1766,29 +1879,53 @@ impl VoiceCoverApp {
         let ready = is_model_ready(&model_id);
         let base_installed = is_base_encoder_installed();
         let rmvpe_installed = is_rmvpe_installed();
-        let dl_mb = builtin_model_info(&model_id).map(|m| m.approx_mb).unwrap_or(55)
-            + if base_installed { 0 } else { 91 };
+        let index_installed = is_model_index_installed(&model_id);
+        let has_index_url = builtin_model_info(&model_id)
+            .and_then(|m| m.index_url)
+            .is_some();
+        let dl_mb = builtin_model_info(&model_id).map(|m| m.approx_mb).unwrap_or(53)
+            + if base_installed { 0 } else { 91 }
+            + if rmvpe_installed { 0 } else { 94 };
+
+        let cal_state = self
+            .runtime
+            .lock()
+            .ok()
+            .and_then(|r| r.engine.as_ref().map(|e| e.calibration_state()))
+            .unwrap_or(PitchCalibrationState::Idle);
 
         let (status_text, status_ok) = match &ai_status {
             AiRuntimeStatus::Active {
                 provider,
                 pitch_method,
+                model_sr,
+                has_index,
                 last_infer_ms,
                 budget_ms,
+                underruns,
                 ..
             } => {
                 let is_slow = *last_infer_ms > 0 && (*last_infer_ms * 100) >= (*budget_ms * 85);
+                let sr_khz = *model_sr / 1_000;
+                let idx_tag = if *has_index { " • Index" } else { "" };
                 if is_slow {
                     (
                         format!(
-                            "Slow: {last_infer_ms} ms / {budget_ms} ms ({provider}) — Switch to 240ms or enable CUDA"
+                            "Slow: {last_infer_ms} ms / {budget_ms} ms ({provider}) — Switch to 140ms/240ms or enable CUDA"
+                        ),
+                        false,
+                    )
+                } else if *underruns > 2 {
+                    (
+                        format!(
+                            "Active • {provider} • {pitch_method} • {sr_khz}kHz{idx_tag} • {last_infer_ms}/{budget_ms}ms ({underruns} drops)"
                         ),
                         false,
                     )
                 } else {
                     (
                         format!(
-                            "Active • {provider} • {pitch_method} • {last_infer_ms} ms / {budget_ms} ms"
+                            "Active • {provider} • {pitch_method} • {sr_khz}kHz{idx_tag} • {last_infer_ms}/{budget_ms} ms"
                         ),
                         true,
                     )
@@ -1797,6 +1934,7 @@ impl VoiceCoverApp {
             AiRuntimeStatus::Downloading { label, percent } => {
                 (format!("Downloading {label}: {percent}%"), false)
             }
+            AiRuntimeStatus::Converting { label } => (label.clone(), false),
             AiRuntimeStatus::Loading { .. } => ("Loading ONNX neural model...".to_string(), false),
             AiRuntimeStatus::ModelMissing { .. } => {
                 ("Model not downloaded yet".to_string(), false)
@@ -1812,10 +1950,17 @@ impl VoiceCoverApp {
             ),
         };
 
-        let is_downloading = matches!(ai_status, AiRuntimeStatus::Downloading { .. });
+        let is_busy = matches!(
+            ai_status,
+            AiRuntimeStatus::Downloading { .. } | AiRuntimeStatus::Converting { .. }
+        );
         let model_id_dl = model_id.clone();
+        let model_id_idx = model_id.clone();
         let view_pitch = cx.entity().clone();
-        let view_clar = cx.entity().clone();
+        let view_formant = cx.entity().clone();
+        let view_rms = cx.entity().clone();
+        let view_protect = cx.entity().clone();
+        let view_idx = cx.entity().clone();
         let view_mix = cx.entity().clone();
 
         let mut latency_pills = div().flex().gap(px(5.0)).w_full();
@@ -1874,6 +2019,34 @@ impl VoiceCoverApp {
             );
         }
 
+        let (cal_label, cal_active) = match &cal_state {
+            PitchCalibrationState::Idle => ("Auto-Calibrate Pitch (Speak 3s)".to_string(), false),
+            PitchCalibrationState::Recording {
+                remaining_ms,
+                voiced_frames,
+            } => (
+                format!(
+                    "Speak naturally... {:.1}s ({voiced_frames} frames)",
+                    *remaining_ms as f32 / 1000.0
+                ),
+                true,
+            ),
+            PitchCalibrationState::Done {
+                detected_f0_hz,
+                recommended_st,
+            } => (
+                format!(
+                    "Calibrated: {:.0} Hz → {:+.1} st (Recalibrate)",
+                    detected_f0_hz, recommended_st
+                ),
+                false,
+            ),
+            PitchCalibrationState::Failed(msg) => (format!("{msg} (Retry)"), false),
+        };
+
+        // Display Voice Dynamics Match intuitively: 100% = strict source envelope (rms_mix_rate = 0.0)
+        let dynamics_match = (1.0 - ai_params.rms_mix_rate).clamp(0.0, 1.0);
+
         div()
             .id("ai-inspector-scroll")
             .w(px(306.0))
@@ -1885,7 +2058,7 @@ impl VoiceCoverApp {
             .p(px(16.0))
             .flex()
             .flex_col()
-            .gap(px(14.0))
+            .gap(px(12.0))
             .child(
                 div()
                     .flex()
@@ -1937,7 +2110,7 @@ impl VoiceCoverApp {
                     .child(status_text),
             )
             // 1-Click Download button if model not yet installed
-            .when(!ready && !is_downloading, |el| {
+            .when(!ready && !is_busy, |el| {
                 el.child(
                     div()
                         .id("btn-dl-ai-model")
@@ -1980,18 +2153,18 @@ impl VoiceCoverApp {
                                 cx.notify();
                             }),
                         )
-                        .child(format!("Download AI Model (~{dl_mb} MB)")),
+                        .child(format!("Download & Setup AI Model (~{dl_mb} MB)")),
                 )
             })
-            // AI Voice Parameters
+            // AI Voice Accuracy & Realism Parameters
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(12.0))
+                    .gap(px(11.0))
                     .child(render_fader(
                         "sl-ai-pitch",
-                        "Pitch Transpose (Male → Female: +12 st)",
+                        "Pitch Transpose (Target ~220 Hz Female)",
                         format!("{:+.1} st", ai_params.pitch_transpose),
                         ai_params.pitch_transpose,
                         -12.0,
@@ -2010,6 +2183,171 @@ impl VoiceCoverApp {
                     ))
                     .child(
                         div()
+                            .id("btn-ai-calibrate-pitch")
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded(px(7.0))
+                            .bg(if cal_active {
+                                Theme::accent()
+                            } else {
+                                Theme::surface_alt()
+                            })
+                            .border_1()
+                            .border_color(if cal_active {
+                                Theme::accent()
+                            } else {
+                                Theme::border()
+                            })
+                            .hover(|s| {
+                                if cal_active {
+                                    s
+                                } else {
+                                    s.bg(Theme::surface_hover())
+                                }
+                            })
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if cal_active {
+                                Theme::surface()
+                            } else {
+                                Theme::ink()
+                            })
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    if let Ok(r) = this.runtime.lock() {
+                                        if let Some(eng) = &r.engine {
+                                            eng.start_pitch_calibration();
+                                        }
+                                    }
+                                    cx.notify();
+                                }),
+                            )
+                            .child(cal_label),
+                    )
+                    .child(render_fader(
+                        "sl-ai-formant",
+                        "Formant Brightness (Vocal Tract)",
+                        format!("{:+.1} st", ai_params.formant_shift),
+                        ai_params.formant_shift,
+                        -3.0,
+                        3.0,
+                        false,
+                        move |next, _, cx| {
+                            view_formant.update(cx, |this, cx| {
+                                if let Ok(mut r) = this.runtime.lock() {
+                                    r.config.ai_params.formant_shift = (next * 10.0).round() / 10.0;
+                                    r.push_dsp_state();
+                                    let _ = r.config.save();
+                                }
+                                cx.notify();
+                            });
+                        },
+                    ))
+                    .child(render_fader(
+                        "sl-ai-rms",
+                        "Voice Dynamics Match (Anti-Babble)",
+                        format!("{:.0}%", dynamics_match * 100.0),
+                        dynamics_match,
+                        0.0,
+                        1.0,
+                        false,
+                        move |next, _, cx| {
+                            view_rms.update(cx, |this, cx| {
+                                if let Ok(mut r) = this.runtime.lock() {
+                                    r.config.ai_params.rms_mix_rate = (1.0 - next).clamp(0.0, 1.0);
+                                    r.push_dsp_state();
+                                    let _ = r.config.save();
+                                }
+                                cx.notify();
+                            });
+                        },
+                    ))
+                    .child(render_fader(
+                        "sl-ai-protect",
+                        "Consonant Protection (s / sh / t / k)",
+                        format!("{:.0}%", ai_params.consonant_protect * 100.0),
+                        ai_params.consonant_protect,
+                        0.0,
+                        1.0,
+                        false,
+                        move |next, _, cx| {
+                            view_protect.update(cx, |this, cx| {
+                                if let Ok(mut r) = this.runtime.lock() {
+                                    r.config.ai_params.consonant_protect = next.clamp(0.0, 1.0);
+                                    r.push_dsp_state();
+                                    let _ = r.config.save();
+                                }
+                                cx.notify();
+                            });
+                        },
+                    ))
+                    .when(index_installed, |el| {
+                        el.child(render_fader(
+                            "sl-ai-index",
+                            "Timbre Index Blend (.vcindex)",
+                            format!("{:.0}%", ai_params.index_rate * 100.0),
+                            ai_params.index_rate,
+                            0.0,
+                            1.0,
+                            false,
+                            move |next, _, cx| {
+                                view_idx.update(cx, |this, cx| {
+                                    if let Ok(mut r) = this.runtime.lock() {
+                                        r.config.ai_params.index_rate = next.clamp(0.0, 1.0);
+                                        r.push_dsp_state();
+                                        let _ = r.config.save();
+                                    }
+                                    cx.notify();
+                                });
+                            },
+                        ))
+                    })
+                    .when(ready && !index_installed && has_index_url && !is_busy, |el| {
+                        el.child(
+                            div()
+                                .id("btn-dl-ai-index")
+                                .px(px(10.0))
+                                .py(px(7.0))
+                                .rounded(px(7.0))
+                                .bg(Theme::surface_alt())
+                                .border_1()
+                                .border_color(Theme::border())
+                                .hover(|s| s.bg(Theme::surface_hover()))
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Theme::ink_secondary())
+                                .cursor_pointer()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        let rt = this.runtime.clone();
+                                        if let Ok(r) = rt.lock() {
+                                            if let Some(eng) = &r.engine {
+                                                let slot = eng.ai_status_slot();
+                                                let rt_cb = rt.clone();
+                                                spawn_download_model_index(
+                                                    model_id_idx.clone(),
+                                                    slot,
+                                                    move || {
+                                                        if let Ok(r2) = rt_cb.lock() {
+                                                            if let Some(e2) = &r2.engine {
+                                                                e2.reload_ai_model();
+                                                            }
+                                                        }
+                                                    },
+                                                );
+                                            }
+                                        }
+                                        cx.notify();
+                                    }),
+                                )
+                                .child("+ Download Optional Timbre Index (.vcindex)"),
+                        )
+                    })
+                    .child(
+                        div()
                             .flex()
                             .flex_col()
                             .gap(px(5.0))
@@ -2022,25 +2360,6 @@ impl VoiceCoverApp {
                             )
                             .child(latency_pills),
                     )
-                    .child(render_fader(
-                        "sl-ai-clarity",
-                        "Consonant Clarity (s / sh / t)",
-                        format!("{:.0}%", ai_params.consonant_clarity * 100.0),
-                        ai_params.consonant_clarity,
-                        0.0,
-                        1.0,
-                        false,
-                        move |next, _, cx| {
-                            view_clar.update(cx, |this, cx| {
-                                if let Ok(mut r) = this.runtime.lock() {
-                                    r.config.ai_params.consonant_clarity = next;
-                                    r.push_dsp_state();
-                                    let _ = r.config.save();
-                                }
-                                cx.notify();
-                            });
-                        },
-                    ))
                     .child(render_fader(
                         "sl-ai-mix",
                         "AI Dry / Wet Mix",
@@ -2061,7 +2380,7 @@ impl VoiceCoverApp {
                         },
                     )),
             )
-            // Optional RMVPE neural pitch extractor toggle
+            // RMVPE neural pitch extractor toggle (default ON)
             .child(
                 div()
                     .pt(px(10.0))
@@ -2109,12 +2428,68 @@ impl VoiceCoverApp {
                                 }),
                             )
                             .child(if !rmvpe_installed {
-                                "Fast Rust MPM (Click to Download RMVPE 94 MB)"
+                                "Download RMVPE Neural Pitch (Recommended)"
                             } else if ai_params.use_rmvpe {
                                 "RMVPE Neural Pitch: ON (Click for Fast MPM)"
                             } else {
                                 "Fast Rust MPM: ON (Click to Enable RMVPE)"
                             }),
+                    ),
+            )
+            // Quick Custom Model Import link
+            .child(
+                div()
+                    .pt(px(8.0))
+                    .border_t_1()
+                    .border_color(Theme::border())
+                    .flex()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .id("btn-rack-import-model")
+                            .flex_1()
+                            .py(px(7.0))
+                            .rounded(px(7.0))
+                            .bg(Theme::surface_alt())
+                            .border_1()
+                            .border_color(Theme::border())
+                            .hover(|s| s.bg(Theme::surface_hover()))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(Theme::ink())
+                            .cursor_pointer()
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.trigger_import_local_model(cx);
+                                }),
+                            )
+                            .child("Import .pth / .zip"),
+                    )
+                    .child(
+                        div()
+                            .id("btn-rack-open-folder")
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded(px(7.0))
+                            .bg(Theme::surface_alt())
+                            .border_1()
+                            .border_color(Theme::border())
+                            .hover(|s| s.bg(Theme::surface_hover()))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(Theme::ink_secondary())
+                            .cursor_pointer()
+                            .on_mouse_down(MouseButton::Left, |_, _, _| {
+                                open_custom_models_folder();
+                            })
+                            .child("Folder"),
                     ),
             )
     }
@@ -2621,24 +2996,41 @@ impl VoiceCoverApp {
                     .ok()
                     .and_then(|r| r.engine.as_ref().map(|e| e.ai_status()))
                     .unwrap_or(AiRuntimeStatus::Unloaded);
-                let cuda_busy = matches!(ai_status, AiRuntimeStatus::Downloading { .. });
+                let cuda_busy = matches!(
+                    ai_status,
+                    AiRuntimeStatus::Downloading { .. } | AiRuntimeStatus::Converting { .. }
+                );
                 let inline_status = match &ai_status {
                     AiRuntimeStatus::Downloading { label, percent } => {
                         Some((format!("{label} ({percent}%)..."), false))
                     }
+                    AiRuntimeStatus::Converting { label } => Some((label.clone(), false)),
                     AiRuntimeStatus::Error(e) => Some((format!("Error: {e}"), false)),
                     AiRuntimeStatus::Active {
                         provider,
                         pitch_method,
+                        model_sr,
+                        has_index,
                         last_infer_ms,
                         budget_ms,
                         ..
                     } => Some((
-                        format!("Running on {provider} • {pitch_method} ({last_infer_ms} ms / {budget_ms} ms)"),
+                        format!(
+                            "Running on {provider} • {pitch_method} • {}kHz{} ({last_infer_ms} ms / {budget_ms} ms)",
+                            *model_sr / 1_000,
+                            if *has_index { " • Index" } else { "" }
+                        ),
                         true,
                     )),
                     _ => None,
                 };
+                let url_focused = self.focused_field == TextFieldFocus::ModelUrl;
+                let url_display = if self.model_url_input.is_empty() {
+                    "Paste Hugging Face .pth / .zip / .onnx URL (Ctrl+V)...".to_string()
+                } else {
+                    self.model_url_input.clone()
+                };
+                let url_is_empty = self.model_url_input.is_empty();
                 div()
                     .p(px(16.0))
                     .rounded(px(12.0))
@@ -2746,10 +3138,112 @@ impl VoiceCoverApp {
                     })
                     .child(
                         div()
+                            .flex()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("btn-setup-import-model")
+                                    .px(px(12.0))
+                                    .py(px(8.0))
+                                    .rounded(px(8.0))
+                                    .bg(Theme::ink())
+                                    .hover(|s| s.bg(Theme::accent()))
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(Theme::ink_on_dark())
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.trigger_import_local_model(cx);
+                                        }),
+                                    )
+                                    .child("Import Model (.pth / .zip / .onnx)"),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-setup-open-models")
+                                    .px(px(12.0))
+                                    .py(px(8.0))
+                                    .rounded(px(8.0))
+                                    .bg(Theme::surface_alt())
+                                    .border_1()
+                                    .border_color(Theme::border())
+                                    .hover(|s| s.bg(Theme::surface_hover()))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Theme::ink())
+                                    .cursor_pointer()
+                                    .on_mouse_down(MouseButton::Left, |_, _, _| {
+                                        open_custom_models_folder();
+                                    })
+                                    .child("Open Models Folder"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.0))
+                            .items_center()
+                            .child(
+                                div()
+                                    .id("input-model-url")
+                                    .flex_1()
+                                    .px(px(10.0))
+                                    .py(px(7.0))
+                                    .rounded(px(8.0))
+                                    .bg(Theme::surface_alt())
+                                    .border_1()
+                                    .border_color(if url_focused {
+                                        Theme::accent()
+                                    } else {
+                                        Theme::border()
+                                    })
+                                    .text_xs()
+                                    .text_color(if url_is_empty {
+                                        Theme::ink_muted()
+                                    } else {
+                                        Theme::ink()
+                                    })
+                                    .overflow_hidden()
+                                    .cursor_text()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.focused_field = TextFieldFocus::ModelUrl;
+                                            window.focus(&this.focus_handle, cx);
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .child(url_display),
+                            )
+                            .child(
+                                div()
+                                    .id("btn-import-model-url")
+                                    .px(px(12.0))
+                                    .py(px(7.0))
+                                    .rounded(px(8.0))
+                                    .bg(Theme::accent())
+                                    .hover(|s| s.bg(Theme::accent_hover()))
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(Theme::surface())
+                                    .cursor_pointer()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.trigger_import_model_url(cx);
+                                        }),
+                                    )
+                                    .child("Import URL"),
+                            ),
+                    )
+                    .child(
+                        div()
                             .text_xs()
                             .text_color(Theme::ink_secondary())
                             .child(format!(
-                                "Custom RVC v2 .onnx folder: {custom_dir}  (drop any .onnx model here and restart/refresh, or convert .pth with `uv run scripts/convert_rvc_to_onnx.py`)"
+                                "Custom RVC v2 folder: {custom_dir}  (auto-converts .pth & .zip + .index via uv)"
                             )),
                     )
             })

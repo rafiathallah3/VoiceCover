@@ -614,9 +614,12 @@ fn run_dsp_thread(
         let preamp = shared.preamp.load();
         let params = shared.dsp_params.load();
         let metrics = if preamp.voice_changer_enabled && !preamp.mic_muted && shared.ai.is_ai_requested() {
-            // Run global preamp + Noise Gate + RNNoise cleanly, then route through neural RVC worker
+            // Run preamp + optional RNNoise cleanly, but bypass the harsh pre-gate before AI
+            // so soft word starts ('p', 't', 'k', 'f', 's', 'h') reach ContentVec intact;
+            // silence suppression is handled smoothly by RVC's RMS envelope + silence-floor gate.
             let mut clean_preamp = (**preamp).clone();
             clean_preamp.voice_changer_enabled = false;
+            clean_preamp.noise_gate_enabled = false;
             let mut m = pipeline.process_frame(&mut frame, &clean_preamp, &params);
             if ai_bridge.process_frame(&mut frame) {
                 let mut sq = 0.0f32;

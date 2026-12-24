@@ -21,40 +21,103 @@ pub const RMVPE_FP32_FILENAME: &str = "rmvpe.onnx";
 pub const RMVPE_FP32_URL: &str =
     "https://huggingface.co/TigreGotico/voiceclonnx-rvc/resolve/main/rmvpe.onnx";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelSourceFormat {
+    /// Pre-exported `.onnx` ready to download directly.
+    Onnx,
+    /// PyTorch RVC v2 `.pth` checkpoint auto-converted to `.onnx` via embedded `uv` script.
+    Pth,
+}
+
 #[derive(Clone, Debug)]
 pub struct BuiltinAiModel {
     pub id: &'static str,
     pub name: &'static str,
     pub filename: &'static str,
     pub url: &'static str,
+    pub source_format: ModelSourceFormat,
+    /// Optional FAISS `.index` URL that can be converted into a compact pure-Rust `.vcindex`.
+    pub index_url: Option<&'static str>,
     pub sample_rate: u32,
     pub approx_mb: u32,
+    pub is_anime_jp: bool,
 }
 
 pub const BUILTIN_AI_MODELS: &[BuiltinAiModel] = &[
+    // Curated realistic conversational English/multilingual female RVC v2 models
+    // (CSTR-VCTK studio speakers, Apache-2.0, RMVPE-trained 250 epochs)
     BuiltinAiModel {
         id: "ai-natural-girl",
         name: "Natural Girl (AI)",
-        filename: "kikoto_mahiro_v2_40k_simple.onnx",
-        url: "https://huggingface.co/wok000/vcclient_model/resolve/main/rvc_v2_alpha/kikoto_mahiro/kikoto_mahiro_v2_40k_simple.onnx",
+        filename: "vctk_p231_rmvpe_v2.onnx",
+        url: "https://huggingface.co/Nekochu/RVC-VCTK_Voice-sample/resolve/main/F/p231/rmvpe/Fp231rmvpe.pth",
+        source_format: ModelSourceFormat::Pth,
+        index_url: Some(
+            "https://huggingface.co/Nekochu/RVC-VCTK_Voice-sample/resolve/main/F/p231/rmvpe/added_IVF1216_Flat_nprobe_1_Fp231rmvpe_v2.index",
+        ),
         sample_rate: 40_000,
-        approx_mb: 55,
+        approx_mb: 53,
+        is_anime_jp: false,
     },
     BuiltinAiModel {
         id: "ai-clear-girl",
         name: "Clear Girl (AI)",
-        filename: "tsukuyomi_v2_40k_e100_simple.onnx",
-        url: "https://huggingface.co/wok000/vcclient_model/resolve/main/rvc_v2_alpha/tsukuyomi-chan/tsukuyomi_v2_40k_e100_simple.onnx",
+        filename: "vctk_p280_rmvpe_v2.onnx",
+        url: "https://huggingface.co/Nekochu/RVC-VCTK_Voice-sample/resolve/main/F/p280/rmvpe/Fp280rmvpe.pth",
+        source_format: ModelSourceFormat::Pth,
+        index_url: Some(
+            "https://huggingface.co/Nekochu/RVC-VCTK_Voice-sample/resolve/main/F/p280/rmvpe/added_IVF1400_Flat_nprobe_1_Fp280rmvpe_v2.index",
+        ),
         sample_rate: 40_000,
-        approx_mb: 55,
+        approx_mb: 53,
+        is_anime_jp: false,
     },
     BuiltinAiModel {
         id: "ai-soft-girl",
         name: "Soft Girl (AI)",
-        filename: "amitaro_v2_40k_e100_simple.onnx",
-        url: "https://huggingface.co/wok000/vcclient_model/resolve/main/rvc_v2_alpha/amitaro/amitaro_v2_40k_e100_simple.onnx",
+        filename: "vctk_p340_rmvpe_v2.onnx",
+        url: "https://huggingface.co/Nekochu/RVC-VCTK_Voice-sample/resolve/main/F/p340/rmvpe/Fp340rmvpe.pth",
+        source_format: ModelSourceFormat::Pth,
+        index_url: Some(
+            "https://huggingface.co/Nekochu/RVC-VCTK_Voice-sample/resolve/main/F/p340/rmvpe/added_IVF1046_Flat_nprobe_1_Fp340rmvpe_v2.index",
+        ),
+        sample_rate: 40_000,
+        approx_mb: 53,
+        is_anime_jp: false,
+    },
+    // Preserved Japanese anime voicebanks (clearly relabeled as JP anime)
+    BuiltinAiModel {
+        id: "ai-anime-kikoto",
+        name: "Anime Girl · Kikoto (JP)",
+        filename: "kikoto_mahiro_v2_40k_simple.onnx",
+        url: "https://huggingface.co/wok000/vcclient_model/resolve/main/rvc_v2_alpha/kikoto_mahiro/kikoto_mahiro_v2_40k_simple.onnx",
+        source_format: ModelSourceFormat::Onnx,
+        index_url: None,
         sample_rate: 40_000,
         approx_mb: 55,
+        is_anime_jp: true,
+    },
+    BuiltinAiModel {
+        id: "ai-anime-tsukuyomi",
+        name: "Anime Girl · Tsukuyomi (JP)",
+        filename: "tsukuyomi_v2_40k_e100_simple.onnx",
+        url: "https://huggingface.co/wok000/vcclient_model/resolve/main/rvc_v2_alpha/tsukuyomi-chan/tsukuyomi_v2_40k_e100_simple.onnx",
+        source_format: ModelSourceFormat::Onnx,
+        index_url: None,
+        sample_rate: 40_000,
+        approx_mb: 55,
+        is_anime_jp: true,
+    },
+    BuiltinAiModel {
+        id: "ai-anime-amitaro",
+        name: "Anime Girl · Amitaro (JP)",
+        filename: "amitaro_v2_40k_e100_simple.onnx",
+        url: "https://huggingface.co/wok000/vcclient_model/resolve/main/rvc_v2_alpha/amitaro/amitaro_v2_40k_e100_simple.onnx",
+        source_format: ModelSourceFormat::Onnx,
+        index_url: None,
+        sample_rate: 40_000,
+        approx_mb: 55,
+        is_anime_jp: true,
     },
 ];
 
@@ -72,6 +135,10 @@ pub fn models_dir() -> PathBuf {
 
 pub fn custom_models_dir() -> PathBuf {
     models_dir().join("custom")
+}
+
+pub fn scripts_dir() -> PathBuf {
+    data_dir().join("scripts")
 }
 
 pub fn cuda_runtime_dir() -> PathBuf {
@@ -158,6 +225,12 @@ pub fn is_model_installed(model_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+pub fn is_model_index_installed(model_id: &str) -> bool {
+    resolve_model_path(model_id)
+        .map(|p| is_non_empty_file(&p.with_extension("vcindex")))
+        .unwrap_or(false)
+}
+
 pub fn is_model_ready(model_id: &str) -> bool {
     is_base_encoder_installed() && is_model_installed(model_id)
 }
@@ -197,16 +270,22 @@ pub fn discover_custom_ai_presets() -> Vec<VoicePreset> {
             if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
                 let id = format!("ai-custom-{stem}");
                 let pretty = stem.replace(['_', '-'], " ");
+                let has_idx = is_non_empty_file(&path.with_extension("vcindex"));
+                let tagline = if has_idx {
+                    "Custom RVC v2 ONNX + Index".to_string()
+                } else {
+                    "Custom imported RVC v2 ONNX".to_string()
+                };
                 presets.push(VoicePreset {
                     id: id.clone(),
                     name: format!("{pretty} (AI)"),
-                    tagline: "Custom imported RVC ONNX".into(),
+                    tagline,
                     category: VoiceCategory::AiVoices,
                     icon: "icons/sparkles.svg".into(),
                     is_custom: true,
                     ai_model_id: Some(id),
                     params: DspParams {
-                        pitch_semitones: 12.0,
+                        pitch_semitones: 10.0,
                         ..DspParams::default()
                     },
                 });

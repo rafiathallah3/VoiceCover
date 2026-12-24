@@ -3,6 +3,10 @@
  * whenever mic gain was turned down (e.g. -11.9 dB), turning speech into unvoiced static.
  * Lowered to -62 dBFS + added exact pure-Rust RMVPE 128-bin HTK mel-spectrogram + 360-bin
  * local-weighted-average F0 decoder so rmvpe_q8.onnx runs natively on CUDA or CPU.
+ * [24/12/2026 11:16] Fixed subtle ContentVec <-> RMVPE time drift: instead of stretching
+ * RMVPE's (n/160 + 1) frames onto ContentVec's valid-conv up_len, align every upsampled
+ * frame to its exact 16 kHz sample center (160*t + 200) and tighten unvoiced gap bridging
+ * so voiceless consonants aren't falsely voiced.
  */
 
 use std::f32::consts::PI;
@@ -13,6 +17,9 @@ use rustfft::{Fft, FftPlanner, num_complex::Complex};
 /// RVC v2 pitch bounds in Hz.
 pub const F0_MIN_HZ: f32 = 50.0;
 pub const F0_MAX_HZ: f32 = 1_100.0;
+
+/// Natural conversational young-adult female fundamental frequency target (Hz).
+pub const TARGET_FEMALE_F0_HZ: f32 = 220.0;
 
 const RMVPE_SR: f32 = 16_000.0;
 const RMVPE_N_FFT: usize = 1024;
@@ -183,32 +190,43 @@ pub fn decode_rmvpe_salience(salience: &[f32], orig_frames: usize, threshold: f3
 }
 
 /// Converts raw extracted `f0_hz` (at 10 ms hop) into RVC v2's exact `(pitch: Vec<i64>, pitchf: Vec<f32>)`
-/// of length `num_frames`, transposed by `pitch_transpose_semitones` with 3-frame glitch smoothing.
-pub fn f0_hz_to_rvc_tensors(
+/// of length `num_frames`, transposed by `pitch_transpose_semitones`.
+/// Uses `frame_offset` to sample `raw_f0` at exact ContentVec frame centers (1.25 frames for
+/// center-padded RMVPE vs ContentVec's 400-sample valid-conv receptive field; 0.0 for pre-aligned MPM).
+pub fn f0_hz_to_rvc_tensors_aligned(
     raw_f0: &[f32],
     num_frames: usize,
     pitch_transpose_semitones: f32,
+    frame_offset: f32,
 ) -> (Vec<i64>, Vec<f32>) {
     let transpose_ratio = 2.0_f32.powf(pitch_transpose_semitones / 12.0);
     let f0_mel_min = 1127.0 * (1.0 + F0_MIN_HZ / 700.0).ln();
     let f0_mel_max = 1127.0 * (1.0 + F0_MAX_HZ / 700.0).ln();
 
-    // Resample/align raw_f0 length to exact `num_frames`
+    // Sample `raw_f0` at true 1:1 10 ms positions (no stretching/drift relative to ContentVec!)
     let mut aligned = vec![0.0f32; num_frames];
     if !raw_f0.is_empty() && num_frames > 0 {
-        if raw_f0.len() == num_frames {
-            aligned.copy_from_slice(raw_f0);
-        } else {
-            let last = raw_f0.len() - 1;
-            let scale = last as f32 / (num_frames.saturating_sub(1).max(1)) as f32;
-            for i in 0..num_frames {
-                let idx = ((i as f32 * scale).round() as usize).min(last);
-                aligned[i] = raw_f0[idx];
-            }
+        let last = raw_f0.len() - 1;
+        for i in 0..num_frames {
+            let pos = (i as f32 + frame_offset).clamp(0.0, last as f32);
+            let i0 = (pos.floor() as usize).min(last);
+            let i1 = (i0 + 1).min(last);
+            let frac = pos - i0 as f32;
+            let f0 = raw_f0[i0];
+            let f1 = raw_f0[i1];
+            aligned[i] = if f0 > 1.0 && f1 > 1.0 {
+                f0 + (f1 - f0) * frac
+            } else if frac < 0.5 {
+                f0
+            } else {
+                f1
+            };
         }
     }
 
-    // 3-frame median despike for isolated single-frame octave jumps or 10ms dropouts
+    // 3-frame median despike for isolated single-frame octave jumps or 10 ms vowel dropouts.
+    // Only bridge a 1-frame unvoiced gap when both neighbors are consistent (within ~4 semitones)
+    // so short voiceless consonants ('t', 'p', 'k', 's') stay cleanly unvoiced.
     let mut smooth = aligned.clone();
     if num_frames >= 3 {
         for i in 1..(num_frames - 1) {
@@ -217,8 +235,10 @@ pub fn f0_hz_to_rvc_tensors(
             let c = aligned[i + 1];
             if a > 1.0 && c > 1.0 {
                 if b <= 1.0 {
-                    // Bridge isolated 10 ms unvoiced dropout inside a vowel
-                    smooth[i] = 0.5 * (a + c);
+                    let ratio = (a / c).max(c / a);
+                    if ratio < 1.26 {
+                        smooth[i] = 0.5 * (a + c);
+                    }
                 } else {
                     let mut tri = [a, b, c];
                     tri.sort_by(|x, y| x.total_cmp(y));
@@ -252,16 +272,46 @@ pub fn f0_hz_to_rvc_tensors(
     (pitch, pitchf)
 }
 
-/// Pure-Rust ultra-fast McLeod Pitch Method (MPM / NSDF) pitch tracker for RVC v2.
-/// Runs in <0.5 ms per 100 ms audio block with zero VRAM and zero external model files.
-pub fn extract_rvc_f0(
-    audio_16k: &[f32],
+/// Backward-compatible wrapper using exact 1:1 alignment (0.0 offset).
+pub fn f0_hz_to_rvc_tensors(
+    raw_f0: &[f32],
     num_frames: usize,
     pitch_transpose_semitones: f32,
 ) -> (Vec<i64>, Vec<f32>) {
+    f0_hz_to_rvc_tensors_aligned(raw_f0, num_frames, pitch_transpose_semitones, 0.0)
+}
+
+/// Computes the robust median voiced fundamental frequency (Hz) from collected F0 frames,
+/// filtering out unvoiced zeros and extreme non-speech outliers.
+pub fn median_voiced_f0(f0_samples: &[f32]) -> Option<f32> {
+    let mut voiced: Vec<f32> = f0_samples
+        .iter()
+        .copied()
+        .filter(|&hz| hz.is_finite() && (55.0..=500.0).contains(&hz))
+        .collect();
+    if voiced.len() < 12 {
+        return None;
+    }
+    voiced.sort_by(|a, b| a.total_cmp(b));
+    Some(voiced[voiced.len() / 2])
+}
+
+/// Computes the ideal semitone transpose from the user's median natural vocal pitch
+/// to land smoothly in a natural conversational female range (~220 Hz), rounded to 0.5 st.
+pub fn recommended_female_transpose(median_f0_hz: f32) -> f32 {
+    let safe_f0 = median_f0_hz.clamp(65.0, 420.0);
+    let raw_st = 12.0 * (TARGET_FEMALE_F0_HZ / safe_f0).log2();
+    let clamped = raw_st.clamp(-4.0, 14.0);
+    (clamped * 2.0).round() / 2.0
+}
+
+/// Pure-Rust ultra-fast McLeod Pitch Method (MPM / NSDF) pitch tracker for RVC v2.
+/// Returns raw F0 in Hz centered at exact ContentVec upsampled frame positions (`160*t + 200`).
+pub fn extract_mpm_f0_raw(audio_16k: &[f32], num_frames: usize) -> Vec<f32> {
     const SR: f32 = 16_000.0;
     const HOP: usize = 160; // 10 ms at 16 kHz
     const WIN: usize = 640; // 40 ms analysis window (covers down to 50 Hz cleanly)
+    const CONTENTVEC_CENTER_OFFSET: usize = 200; // Half of ContentVec 400-sample conv receptive field
 
     let min_lag = (SR / F0_MAX_HZ).floor() as usize; // ~14
     let max_lag = ((SR / F0_MIN_HZ).ceil() as usize).min(WIN / 2); // 320
@@ -269,7 +319,7 @@ pub fn extract_rvc_f0(
     let mut raw = Vec::with_capacity(num_frames);
 
     for frame_idx in 0..num_frames {
-        let center = frame_idx * HOP + HOP / 2;
+        let center = frame_idx * HOP + CONTENTVEC_CENTER_OFFSET;
         let start = center.saturating_sub(WIN / 2);
         let end = (start + WIN).min(audio_16k.len());
 
@@ -281,7 +331,17 @@ pub fn extract_rvc_f0(
         raw.push(raw_f0);
     }
 
-    f0_hz_to_rvc_tensors(&raw, num_frames, pitch_transpose_semitones)
+    raw
+}
+
+/// Pure-Rust ultra-fast McLeod Pitch Method (MPM / NSDF) pitch tracker returning RVC tensors.
+pub fn extract_rvc_f0(
+    audio_16k: &[f32],
+    num_frames: usize,
+    pitch_transpose_semitones: f32,
+) -> (Vec<i64>, Vec<f32>) {
+    let raw = extract_mpm_f0_raw(audio_16k, num_frames);
+    f0_hz_to_rvc_tensors_aligned(&raw, num_frames, pitch_transpose_semitones, 0.0)
 }
 
 fn detect_mpm_f0(
@@ -354,11 +414,12 @@ fn detect_mpm_f0(
         .iter()
         .map(|p| p.1)
         .fold(0.0f32, f32::max);
-    if max_val < 0.38 {
+    // Slightly stricter periodicity threshold (0.44) prevents unvoiced fricatives from buzzing
+    if max_val < 0.44 {
         return 0.0; // Unvoiced consonant / noise
     }
 
-    let threshold = max_val * 0.80;
+    let threshold = max_val * 0.82;
     let &(best_tau, _) = peaks[..peak_count]
         .iter()
         .find(|p| p.1 >= threshold)

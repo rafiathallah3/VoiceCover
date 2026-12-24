@@ -20,37 +20,76 @@ pub fn builtin_presets() -> Vec<VoicePreset> {
         VoicePreset {
             id: "ai-natural-girl".into(),
             name: "Natural Girl (AI)".into(),
-            tagline: "Realistic neural female (Kikoto)".into(),
+            tagline: "Warm realistic female · EN/ID (VCTK p231)".into(),
             category: VoiceCategory::AiVoices,
             icon: "icons/sparkles.svg".into(),
             is_custom: false,
             ai_model_id: Some("ai-natural-girl".into()),
             params: DspParams {
-                pitch_semitones: 12.0,
+                pitch_semitones: 10.0,
                 ..DspParams::default()
             },
         },
         VoicePreset {
             id: "ai-clear-girl".into(),
             name: "Clear Girl (AI)".into(),
-            tagline: "Crisp neural female (Tsukuyomi)".into(),
+            tagline: "Crisp studio female · EN/ID (VCTK p280)".into(),
             category: VoiceCategory::AiVoices,
             icon: "icons/sparkles.svg".into(),
             is_custom: false,
             ai_model_id: Some("ai-clear-girl".into()),
             params: DspParams {
-                pitch_semitones: 12.0,
+                pitch_semitones: 10.0,
                 ..DspParams::default()
             },
         },
         VoicePreset {
             id: "ai-soft-girl".into(),
             name: "Soft Girl (AI)".into(),
-            tagline: "Gentle younger female (Amitaro)".into(),
+            tagline: "Gentle conversational female · EN/ID (VCTK p340)".into(),
             category: VoiceCategory::AiVoices,
             icon: "icons/sparkles.svg".into(),
             is_custom: false,
             ai_model_id: Some("ai-soft-girl".into()),
+            params: DspParams {
+                pitch_semitones: 10.5,
+                ..DspParams::default()
+            },
+        },
+        VoicePreset {
+            id: "ai-anime-kikoto".into(),
+            name: "Anime Girl · Kikoto (JP)".into(),
+            tagline: "Japanese anime voicebank (Kikoto Mahiro)".into(),
+            category: VoiceCategory::AiVoices,
+            icon: "icons/sparkles.svg".into(),
+            is_custom: false,
+            ai_model_id: Some("ai-anime-kikoto".into()),
+            params: DspParams {
+                pitch_semitones: 12.0,
+                ..DspParams::default()
+            },
+        },
+        VoicePreset {
+            id: "ai-anime-tsukuyomi".into(),
+            name: "Anime Girl · Tsukuyomi (JP)".into(),
+            tagline: "Japanese anime voicebank (Tsukuyomi-chan)".into(),
+            category: VoiceCategory::AiVoices,
+            icon: "icons/sparkles.svg".into(),
+            is_custom: false,
+            ai_model_id: Some("ai-anime-tsukuyomi".into()),
+            params: DspParams {
+                pitch_semitones: 12.0,
+                ..DspParams::default()
+            },
+        },
+        VoicePreset {
+            id: "ai-anime-amitaro".into(),
+            name: "Anime Girl · Amitaro (JP)".into(),
+            tagline: "Soft Japanese anime voicebank (Amitaro)".into(),
+            category: VoiceCategory::AiVoices,
+            icon: "icons/sparkles.svg".into(),
+            is_custom: false,
+            ai_model_id: Some("ai-anime-amitaro".into()),
             params: DspParams {
                 pitch_semitones: 13.0,
                 ..DspParams::default()

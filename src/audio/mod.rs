@@ -5,7 +5,7 @@ use anyhow::Result;
 use arc_swap::ArcSwap;
 
 use crate::ai::worker::AiSharedState;
-use crate::ai::{AiRuntimeStatus, AiVoiceParams};
+use crate::ai::{AiRuntimeStatus, AiVoiceParams, PitchCalibrationState};
 use crate::dsp::{DspParams, GlobalPreampParams, PipelineMetrics};
 
 #[cfg(target_os = "linux")]
@@ -221,6 +221,18 @@ impl AudioEngine {
 
     pub fn ai_status_slot(&self) -> Arc<ArcSwap<AiRuntimeStatus>> {
         self.shared.ai.status.clone()
+    }
+
+    pub fn start_pitch_calibration(&self) {
+        self.shared.ai.start_pitch_calibration();
+    }
+
+    pub fn calibration_state(&self) -> PitchCalibrationState {
+        self.shared.ai.calibration_state()
+    }
+
+    pub fn clear_calibration(&self) {
+        self.shared.ai.clear_calibration();
     }
 
     pub fn set_hear_myself(&self, enabled: bool) {

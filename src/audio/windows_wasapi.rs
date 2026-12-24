@@ -322,8 +322,11 @@ impl WindowsWasapiBackend {
                         && !preamp.mic_muted
                         && shared.ai.is_ai_requested()
                     {
+                        // Bypass hard pre-gate before AI so soft consonants reach ContentVec intact;
+                        // silence suppression is handled smoothly by RVC's RMS envelope gate.
                         let mut clean_preamp = (**preamp).clone();
                         clean_preamp.voice_changer_enabled = false;
+                        clean_preamp.noise_gate_enabled = false;
                         let mut m = pipeline.process_frame(&mut frame, &clean_preamp, &params);
                         if ai_bridge.process_frame(&mut frame) {
                             let mut sq = 0.0f32;

@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod downloader;
+pub mod index;
 pub mod pitch;
 pub mod rvc;
 pub mod worker;
@@ -58,25 +59,53 @@ impl AiLatencyMode {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiVoiceParams {
-    /// Semitone pitch transpose for neural conversion (default +12.0 for male -> female).
+    /// Semitone pitch transpose for neural conversion (default +10.0, or auto-calibrated).
     pub pitch_transpose: f32,
+    /// Post-RVC vocal-tract formant brightness adjustment in semitones (-3.0..=+3.0).
+    pub formant_shift: f32,
     pub latency_mode: AiLatencyMode,
-    /// Optional steep >5.8 kHz unvoiced sibilant air blend (defaults to 0% for zero dry bleed).
+    /// RVC `change_rms` volume-envelope mix rate (0.0 = 100% source dynamics, 1.0 = 100% model).
+    /// Default 0.25 (= 75% source dynamics match) eliminates pause babbling & matches mic phrasing.
+    pub rms_mix_rate: f32,
+    /// Voiceless consonant protection (0.0..=1.0, default 0.50 -> keeps s/sh/t/k/p/f crisp).
+    pub consonant_protect: f32,
+    /// Optional `.vcindex` k-NN timbre retrieval blend (0.0..=1.0, conservative default 0.20).
+    pub index_rate: f32,
+    /// Legacy optional >5.8 kHz sibilant air blend (kept for config.json compatibility, default 0%).
     pub consonant_clarity: f32,
     pub dry_wet: f32,
+    /// Neural RMVPE pitch tracker (ON by default for accurate consonants & zero octave glitches).
     pub use_rmvpe: bool,
 }
 
 impl Default for AiVoiceParams {
     fn default() -> Self {
         Self {
-            pitch_transpose: 12.0,
+            pitch_transpose: 10.0,
+            formant_shift: 0.0,
             latency_mode: AiLatencyMode::Balanced,
+            rms_mix_rate: 0.25,
+            consonant_protect: 0.50,
+            index_rate: 0.20,
             consonant_clarity: 0.0,
             dry_wet: 1.0,
-            use_rmvpe: false,
+            use_rmvpe: true,
         }
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PitchCalibrationState {
+    Idle,
+    Recording {
+        remaining_ms: u32,
+        voiced_frames: usize,
+    },
+    Done {
+        detected_f0_hz: f32,
+        recommended_st: f32,
+    },
+    Failed(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +115,9 @@ pub enum AiRuntimeStatus {
         label: String,
         percent: u8,
     },
+    Converting {
+        label: String,
+    },
     Loading {
         model_id: String,
     },
@@ -93,8 +125,11 @@ pub enum AiRuntimeStatus {
         model_id: String,
         provider: String,
         pitch_method: String,
+        model_sr: u32,
+        has_index: bool,
         last_infer_ms: u32,
         budget_ms: u32,
+        underruns: u32,
     },
     ModelMissing {
         model_id: String,

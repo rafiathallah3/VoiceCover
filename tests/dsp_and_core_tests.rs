@@ -88,7 +88,11 @@ fn band_energy(samples: &[f32], low_hz: f32, high_hz: f32) -> f32 {
 #[test]
 fn all_12_presets_are_stable_bounded_and_finite_under_stress() {
     let presets = builtin_presets();
-    assert_eq!(presets.len(), 15, "Expected 12 DSP + 3 AI starter presets");
+    assert_eq!(
+        presets.len(),
+        18,
+        "Expected 12 DSP + 3 realistic female AI + 3 Anime JP AI presets"
+    );
 
     let mut pipeline = VoicePipeline::new();
     let preamp = GlobalPreampParams {
@@ -401,8 +405,11 @@ fn ai_bridge_never_leaks_raw_voice_on_underrun_when_active() {
         model_id: "ai-natural-girl".into(),
         provider: "NVIDIA CUDA".into(),
         pitch_method: "RMVPE".into(),
+        model_sr: 40_000,
+        has_index: false,
         last_infer_ms: 12,
         budget_ms: 90,
+        underruns: 0,
     }));
 
     let (mut worker, mut bridge) = AiWorkerHandle::spawn(shared.clone());
@@ -433,8 +440,152 @@ fn sola_crossfader_and_resamplers_maintain_continuity_and_bounds() {
 
     let down = voicecover::ai::rvc::downsample_48k_to_16k(&chunk);
     assert_eq!(down.len(), chunk.len() / 3);
-    let up = voicecover::ai::rvc::resample_linear(&down, 16_000, 48_000);
+    let up = voicecover::ai::rvc::resample_sinc(&down, 16_000, 48_000);
     assert!((up.len() as isize - chunk.len() as isize).abs() <= 4);
+}
+
+#[test]
+fn anti_alias_downsampler_strongly_rejects_above_nyquist_and_preserves_speech() {
+    let n = 4800usize; // 100 ms @ 48 kHz
+    // Passband 1.5 kHz vocal tone must pass cleanly
+    let pass_in: Vec<f32> = (0..n)
+        .map(|i| 0.5 * (2.0 * PI * 1_500.0 * i as f32 / 48_000.0).sin())
+        .collect();
+    let pass_out = voicecover::ai::rvc::downsample_48k_to_16k(&pass_in);
+    let pass_rms = (pass_out[30..pass_out.len() - 30]
+        .iter()
+        .map(|s| s * s)
+        .sum::<f32>()
+        / (pass_out.len() - 60) as f32)
+        .sqrt();
+    assert!(
+        (pass_rms - 0.5 / 2.0_f32.sqrt()).abs() < 0.03,
+        "Passband 1.5 kHz attenuated unexpectedly: rms={pass_rms}"
+    );
+
+    // Stopband 11 kHz tone (above 8 kHz Nyquist!) must be rejected by > 55 dB
+    let stop_in: Vec<f32> = (0..n)
+        .map(|i| 0.5 * (2.0 * PI * 11_000.0 * i as f32 / 48_000.0).sin())
+        .collect();
+    let stop_out = voicecover::ai::rvc::downsample_48k_to_16k(&stop_in);
+    let stop_rms = (stop_out[30..stop_out.len() - 30]
+        .iter()
+        .map(|s| s * s)
+        .sum::<f32>()
+        / (stop_out.len() - 60) as f32)
+        .sqrt();
+    let rejection_db = 20.0 * (pass_rms / stop_rms.max(1e-9)).log10();
+    assert!(
+        rejection_db > 55.0,
+        "48k->16k anti-alias rejection too weak ({rejection_db:.1} dB at 11 kHz)"
+    );
+}
+
+#[test]
+fn rms_envelope_match_silences_pause_babble_and_preserves_speech_dynamics() {
+    // Source: 100 ms loud speech (0.25 amp) followed by 100 ms quiet room floor (0.0005 amp)
+    let half = 4800usize;
+    let mut src = vec![0.0f32; half * 2];
+    for i in 0..half {
+        src[i] = 0.25 * (2.0 * PI * 180.0 * i as f32 / 48_000.0).sin();
+    }
+    for i in half..(half * 2) {
+        src[i] = 0.0004 * (2.0 * PI * 300.0 * i as f32 / 48_000.0).sin();
+    }
+
+    // Simulated noisy RVC output that emits full-volume phantom babble even during the pause!
+    let mut rvc_out: Vec<f32> = (0..(half * 2))
+        .map(|i| 0.30 * (2.0 * PI * 320.0 * i as f32 / 48_000.0).sin())
+        .collect();
+
+    voicecover::ai::worker::apply_rms_envelope_match(&src, &mut rvc_out, 0.25);
+
+    let speech_rms = (rvc_out[600..half - 600].iter().map(|s| s * s).sum::<f32>()
+        / (half - 1200) as f32)
+        .sqrt();
+    let pause_rms = (rvc_out[half + 600..(half * 2) - 600]
+        .iter()
+        .map(|s| s * s)
+        .sum::<f32>()
+        / (half - 1200) as f32)
+        .sqrt();
+
+    assert!(
+        speech_rms > 0.12,
+        "Speech region should stay full volume (rms={speech_rms})"
+    );
+    assert!(
+        pause_rms < 0.001,
+        "Pause babble was not suppressed! pause_rms={pause_rms}"
+    );
+}
+
+#[test]
+fn vcindex_knn_retrieval_blends_voiced_and_protects_unvoiced_consonants() {
+    let dir = tempfile::tempdir().unwrap();
+    let idx_path = dir.path().join("test.vcindex");
+
+    let dim = 16usize;
+    // Cluster 0 centered near +1.0, Cluster 1 centered near -1.0
+    let mut centroids = vec![0.0f32; 2 * dim];
+    for i in 0..dim {
+        centroids[i] = 1.0;
+        centroids[dim + i] = -1.0;
+    }
+    let cl0: Vec<f32> = (0..10).flat_map(|_| vec![1.0f32; dim]).collect();
+    let cl1: Vec<f32> = (0..10).flat_map(|_| vec![-1.0f32; dim]).collect();
+
+    voicecover::ai::index::RvcFeatureIndex::save_from_clusters(
+        &idx_path,
+        dim,
+        &centroids,
+        &[cl0, cl1],
+    )
+    .unwrap();
+
+    let loaded = voicecover::ai::index::RvcFeatureIndex::load(&idx_path).unwrap();
+    assert_eq!(loaded.dim(), dim);
+    assert_eq!(loaded.total_vecs(), 20);
+
+    // Frame 0 (voiced): near +0.6 -> should pull toward +1.0 at index_rate=0.5 -> ~0.8
+    // Frame 1 (unvoiced consonant): near -0.4 with protect=1.0 -> MUST stay -0.4 untouched!
+    let mut feats = vec![0.6f32; dim];
+    feats.extend(vec![-0.4f32; dim]);
+    loaded.blend_features(&mut feats, 2, &[true, false], 0.5, 1.0);
+
+    assert!(
+        (feats[0] - 0.8).abs() < 0.02,
+        "Voiced frame should blend toward nearest cluster (+0.8), got {}",
+        feats[0]
+    );
+    assert!(
+        (feats[dim] - (-0.4)).abs() < 1e-4,
+        "Unvoiced consonant should be 100% protected when protect=1.0, got {}",
+        feats[dim]
+    );
+}
+
+#[test]
+fn auto_pitch_calibration_computes_accurate_median_and_female_transpose() {
+    // 130 Hz male speaker with a couple unvoiced zeros and one octave glitch
+    let mut frames = vec![130.0f32; 24];
+    frames.extend([0.0, 0.0, 0.0, 420.0, 128.0, 132.0]);
+    let med = voicecover::ai::pitch::median_voiced_f0(&frames).unwrap();
+    assert!((med - 130.0).abs() < 2.0, "got median {med}");
+    let rec = voicecover::ai::pitch::recommended_female_transpose(med);
+    // 12 * log2(220 / 130) = +9.11 st -> rounds to +9.0 st
+    assert!((rec - 9.0).abs() < 0.51, "expected ~+9.0 st, got {rec}");
+}
+
+#[test]
+fn legacy_ai_voice_params_json_deserializes_with_safe_defaults() {
+    let legacy_json = r#"{"pitch_transpose":12.0,"latency_mode":"Balanced","consonant_clarity":0.0,"dry_wet":1.0,"use_rmvpe":false}"#;
+    let parsed: voicecover::ai::AiVoiceParams = serde_json::from_str(legacy_json).unwrap();
+    assert_eq!(parsed.pitch_transpose, 12.0);
+    assert!((parsed.rms_mix_rate - 0.25).abs() < 1e-4);
+    assert!((parsed.consonant_protect - 0.50).abs() < 1e-4);
+    assert!((parsed.index_rate - 0.20).abs() < 1e-4);
+    assert!((parsed.formant_shift - 0.0).abs() < 1e-4);
 }
 
 #[test]
