@@ -18,8 +18,9 @@ use rustfft::{Fft, FftPlanner, num_complex::Complex};
 pub const F0_MIN_HZ: f32 = 50.0;
 pub const F0_MAX_HZ: f32 = 1_100.0;
 
-/// Natural conversational young-adult female fundamental frequency target (Hz).
-pub const TARGET_FEMALE_F0_HZ: f32 = 220.0;
+/// Natural warm conversational young-adult female fundamental frequency target (Hz).
+/// Matches VCTK p231/p280/p340 natural speaking range (~185-205 Hz) without sounding squeaky.
+pub const TARGET_FEMALE_F0_HZ: f32 = 192.0;
 
 const RMVPE_SR: f32 = 16_000.0;
 const RMVPE_N_FFT: usize = 1024;
@@ -253,7 +254,13 @@ pub fn f0_hz_to_rvc_tensors_aligned(
 
     for &hz in &smooth {
         let shifted = if hz > 1.0 {
-            (hz * transpose_ratio).clamp(F0_MIN_HZ, F0_MAX_HZ)
+            let mut f = (hz * transpose_ratio).clamp(F0_MIN_HZ, F0_MAX_HZ);
+            // Smooth soft-knee ceiling above 250 Hz on upward female conversion so
+            // excited inflections or RMVPE high harmonics never sound squeaky/chipmunky.
+            if pitch_transpose_semitones > 1.0 && f > 250.0 {
+                f = 250.0 + 55.0 * ((f - 250.0) / 55.0).tanh();
+            }
+            f
         } else {
             0.0
         };

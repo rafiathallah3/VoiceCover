@@ -1,3 +1,4 @@
+pub mod aec;
 pub mod denoise;
 pub mod effects;
 pub mod filters;

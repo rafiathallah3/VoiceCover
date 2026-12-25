@@ -28,6 +28,7 @@ pub enum ControlEvent {
     ToggleDenoise,
     ToggleMute,
     SelectPreset(String),
+    ReloadAiModel(Option<String>),
     ShowWindow,
     HideWindow,
     Quit,

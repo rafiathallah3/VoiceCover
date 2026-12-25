@@ -104,7 +104,7 @@ fn main() {
         config.voice_changer_enabled,
         config.denoise_enabled,
     );
-    let hotkeys = HotkeyManagerHandle::start(&config.hotkeys, tx);
+    let hotkeys = HotkeyManagerHandle::start(&config.hotkeys, tx.clone());
 
     let runtime = Arc::new(Mutex::new(RuntimeCore {
         config,
@@ -114,6 +114,7 @@ fn main() {
         tray,
         ipc,
         hotkeys,
+        tx,
         rx,
         window_handle: None,
         quit_requested: false,

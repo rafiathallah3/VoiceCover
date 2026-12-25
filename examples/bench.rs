@@ -49,6 +49,7 @@ fn main() {
         mic_muted: false,
         denoise_enabled: true,
         noise_gate_enabled: true,
+        echo_cancel_enabled: false,
         noise_gate_threshold_db: -50.0,
         input_gain_db: 0.0,
     };

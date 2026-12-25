@@ -34,6 +34,19 @@ pub fn ensure_converter_script() -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Creates a `uv` `Command` that does not flash a console window on Windows GUI builds.
+fn new_uv_command() -> Command {
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
+    let mut cmd = Command::new("uv");
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// Runs the embedded standalone `uv` converter on a `.pth` or `.zip` file (plus optional `.index`),
 /// outputting `<out_dir>/<stem>.onnx` + `.meta.json` (+ `.vcindex` if index provided).
 pub fn run_rvc_converter_blocking(
@@ -51,7 +64,7 @@ pub fn run_rvc_converter_blocking(
         label: format!("Converting {label} to ONNX (via uv)..."),
     }));
 
-    let mut cmd = Command::new("uv");
+    let mut cmd = new_uv_command();
     cmd.arg("run")
         .arg(&script)
         .arg(input_path)
@@ -305,7 +318,7 @@ pub fn spawn_download_model_index(
                     raw_idx.display(),
                     vcindex_out.display()
                 );
-                let out = Command::new("uv")
+                let out = new_uv_command()
                     .args(["run", "--with", "numpy>=1.24", "python", "-c", &py_snippet])
                     .output()
                     .context("Failed to run `uv` to build .vcindex")?;
@@ -563,18 +576,21 @@ pub fn install_linux_cuda_runtime_blocking(
     let _ = fs::remove_dir_all(&stage_dir);
     fs::create_dir_all(&stage_dir)?;
 
-    // `uv pip install --target` requires an explicit `--python` interpreter when no venv is active 23/12/2026 19:05
-    let python_bin = ["/usr/bin/python3", "python3"]
+    // `uv pip install --target` requires an explicit `--python` selector when no venv is active
+    #[cfg(target_os = "linux")]
+    let python_arg = ["/usr/bin/python3", "python3"]
         .into_iter()
         .find(|p| Path::new(p).exists())
         .unwrap_or("python3");
+    #[cfg(not(target_os = "linux"))]
+    let python_arg = ">=3.10";
 
-    let out = Command::new("uv")
+    let out = new_uv_command()
         .args([
             "pip",
             "install",
             "--python",
-            python_bin,
+            python_arg,
             "--target",
             &stage_dir.to_string_lossy(),
             "nvidia-cuda-runtime",
@@ -607,7 +623,7 @@ pub fn install_linux_cuda_runtime_blocking(
 
     if !catalog::is_cuda_runtime_available() {
         return Err(anyhow!(
-            "CUDA libraries installed but libcudart.so.13 / libcudnn.so.9 were not found in {}",
+            "CUDA 13 + cuDNN 9 libraries installed but required binaries were not found in {}",
             cuda_dir.display()
         ));
     }
@@ -646,7 +662,12 @@ fn collect_shared_libs(src: &Path, dst: &Path) -> Result<()> {
         if path.is_dir() {
             collect_shared_libs(&path, dst)?;
         } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if name.contains(".so") {
+            #[cfg(target_os = "windows")]
+            let is_lib = name.to_ascii_lowercase().ends_with(".dll");
+            #[cfg(not(target_os = "windows"))]
+            let is_lib = name.contains(".so");
+
+            if is_lib {
                 let target = dst.join(name);
                 let _ = fs::remove_file(&target);
                 fs::copy(&path, &target)?;

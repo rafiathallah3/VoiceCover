@@ -253,7 +253,26 @@ pub fn is_cuda_runtime_available() -> bool {
     }
     #[cfg(target_os = "windows")]
     {
-        true // DirectML is built into Windows 10/11
+        let has_cuda_pair = |dir: &Path| {
+            dir.join("cublas64_13.dll").exists() && dir.join("cudnn64_9.dll").exists()
+        };
+        if has_cuda_pair(&cuda_runtime_dir()) {
+            return true;
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(exe_dir) = exe.parent() {
+                if has_cuda_pair(exe_dir) {
+                    return true;
+                }
+            }
+        }
+        if let Ok(cuda_path) = std::env::var("CUDA_PATH") {
+            let p = PathBuf::from(cuda_path);
+            if has_cuda_pair(&p.join("bin")) || has_cuda_pair(&p.join("bin").join("x64")) {
+                return true;
+            }
+        }
+        false
     }
 }
 

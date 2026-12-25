@@ -627,30 +627,31 @@ class SineGenOnnx(nn.Module):
         self.voiced_threshold = voiced_threshold
 
     def forward(self, f0: torch.Tensor, upp: int) -> torch.Tensor:
-        # f0: [B, T, 1]
+        # f0: [B, T, 1] -> compute exact sample-rate phase using a 400x smaller frame-rate
+        # cumsum + fused intra-frame ramp (zero align_corners detuning, zero 20k-element GPU scan!).
         harmonics = torch.arange(1, self.dim + 1, device=f0.device, dtype=f0.dtype).view(1, 1, -1)
         fn = f0 * harmonics  # [B, T, dim]
-        rad_values = (fn / self.sampling_rate) % 1.0
+        step = (fn / self.sampling_rate) % 1.0  # cycles per sample [B, T, dim]
 
-        # Cumulative phase at frame boundaries scaled by upsample factor `upp`, then linear-interpolated
-        cum_phase = torch.cumsum(rad_values, dim=1) * float(upp)
-        cum_phase = F.interpolate(
-            cum_phase.transpose(2, 1),
-            scale_factor=float(upp),
-            mode="linear",
-            align_corners=True,
-        ).transpose(2, 1)
-        sine_waves = torch.sin(cum_phase * (2.0 * math.pi)) * self.sine_amp
+        # Cumulative phase at the START of each frame t (exact sum of prior frames)
+        frame_inc = step * float(upp)
+        cum_end = torch.cumsum(frame_inc, dim=1)
+        base_phase = cum_end - frame_inc  # [B, T, dim]
 
-        uv = (f0 > self.voiced_threshold).to(f0.dtype)
-        uv_up = F.interpolate(
-            uv.transpose(2, 1),
-            scale_factor=float(upp),
-            mode="nearest",
-        ).transpose(2, 1)
+        # Exact per-sample phase inside each frame: base_phase[t] + step[t] * (k + 1)
+        ramp = torch.arange(1, upp + 1, device=f0.device, dtype=f0.dtype).view(1, 1, upp, 1)
+        phase = base_phase.unsqueeze(2) + step.unsqueeze(2) * ramp  # [B, T, upp, dim]
+        phase = phase.reshape(f0.shape[0], -1, self.dim)  # [B, T*upp, dim]
+        sine_waves = torch.sin(phase * (2.0 * math.pi)) * self.sine_amp
 
-        # Keep voiced excitation pure sine + gentle breath floor on unvoiced frames
-        return sine_waves * uv_up
+        uv = (f0 > self.voiced_threshold).to(f0.dtype)  # [B, T, 1]
+        uv_up = uv.unsqueeze(2).expand(-1, -1, upp, -1).reshape(f0.shape[0], -1, 1)
+
+        # Match official RVC NSF-HiFiGAN excitation: gentle breath noise on unvoiced consonants
+        # (s/sh/f/t/k/p) and subtle harmonic jitter on voiced frames so speech stays crisp & natural.
+        noise_amp = uv_up * self.noise_std + (1.0 - uv_up) * (self.sine_amp / 3.0)
+        noise = noise_amp * torch.randn_like(sine_waves)
+        return sine_waves * uv_up + noise
 
 
 class SourceModuleHnNSF(nn.Module):

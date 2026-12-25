@@ -365,6 +365,13 @@ fn run_ai_worker(
     sibilant_hp1.set_highpass(SAMPLE_RATE, 5_800.0, 0.707);
     sibilant_hp2.set_highpass(SAMPLE_RATE, 5_800.0, 0.707);
 
+    // Subtle post-RVC vocal realism EQ: warm chest body (+1.8 dB @ 240 Hz) and
+    // gentle de-harshness (-2.0 dB @ 3.8 kHz) so neural female voices sound human, not thin/pinched.
+    let mut warmth_low = Biquad::identity();
+    let mut deharsh_mid = Biquad::identity();
+    warmth_low.set_peaking(SAMPLE_RATE, 240.0, 0.8, 1.8);
+    deharsh_mid.set_peaking(SAMPLE_RATE, 3_800.0, 1.2, -2.0);
+
     while !stop.load(Ordering::Relaxed) {
         let wanted_id = (**shared.active_model_id.load()).clone();
         let cur_nonce = shared.reload_nonce.load(Ordering::Acquire);
@@ -395,6 +402,8 @@ fn run_ai_worker(
             subsonic_hp.reset();
             sibilant_hp1.reset();
             sibilant_hp2.reset();
+            warmth_low.reset();
+            deharsh_mid.reset();
             shared.underruns.store(0, Ordering::Relaxed);
 
             if let Some(ref id) = wanted_id {
@@ -693,6 +702,12 @@ fn run_ai_worker(
                 // Exact RVC `change_rms` volume-envelope matching + smooth silence-floor gate
                 // (eliminates phantom pause babbling and matches natural speech phrasing!)
                 apply_rms_envelope_match(&new_block, &mut smooth, params.rms_mix_rate);
+
+                // Subtle studio vocal warmth & de-harshness polish
+                for s in smooth.iter_mut() {
+                    let shaped = deharsh_mid.process(warmth_low.process(*s));
+                    *s = shaped.clamp(-0.98, 0.98);
+                }
 
                 // Optional legacy >5.8 kHz Consonant Clarity air blend
                 let clarity = params.consonant_clarity.clamp(0.0, 1.0);

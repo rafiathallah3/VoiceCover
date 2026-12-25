@@ -11,6 +11,7 @@ pub struct GlobalPreampParams {
     pub mic_muted: bool,
     pub denoise_enabled: bool,
     pub noise_gate_enabled: bool,
+    pub echo_cancel_enabled: bool,
     pub noise_gate_threshold_db: f32,
     pub input_gain_db: f32,
 }
@@ -22,6 +23,7 @@ impl Default for GlobalPreampParams {
             mic_muted: false,
             denoise_enabled: true,
             noise_gate_enabled: true,
+            echo_cancel_enabled: true,
             noise_gate_threshold_db: -48.0,
             input_gain_db: 0.0,
         }

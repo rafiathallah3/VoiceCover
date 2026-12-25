@@ -81,12 +81,12 @@ pub struct AiVoiceParams {
 impl Default for AiVoiceParams {
     fn default() -> Self {
         Self {
-            pitch_transpose: 10.0,
+            pitch_transpose: 6.0,
             formant_shift: 0.0,
             latency_mode: AiLatencyMode::Balanced,
             rms_mix_rate: 0.25,
             consonant_protect: 0.50,
-            index_rate: 0.20,
+            index_rate: 0.35,
             consonant_clarity: 0.0,
             dry_wet: 1.0,
             use_rmvpe: true,

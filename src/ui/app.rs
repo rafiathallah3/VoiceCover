@@ -5,7 +5,7 @@
  * tray spawns a fresh window bound to the exact same live runtime.
  */
 
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -66,6 +66,7 @@ pub struct RuntimeCore {
     pub tray: TrayHandle,
     pub ipc: Option<IpcServer>,
     pub hotkeys: HotkeyManagerHandle,
+    pub tx: Sender<ControlEvent>,
     pub rx: Receiver<ControlEvent>,
     pub window_handle: Option<AnyWindowHandle>,
     pub quit_requested: bool,
@@ -323,6 +324,18 @@ pub fn spawn_control_event_loop(cx: &mut App) {
                             r.select_preset(&id);
                         }
                     }
+                    ControlEvent::ReloadAiModel(model_id) => {
+                        if let Ok(r) = runtime.lock() {
+                            if let Some(eng) = &r.engine {
+                                if let Some(id) = model_id {
+                                    if r.active_preset().ai_model_id.as_deref() == Some(id.as_str()) {
+                                        eng.set_ai_model(Some(id));
+                                    }
+                                }
+                                eng.reload_ai_model();
+                            }
+                        }
+                    }
                     ControlEvent::ShowWindow => {
                         should_show = true;
                     }
@@ -567,11 +580,9 @@ impl VoiceCoverApp {
                     if let Ok(r) = rt.lock() {
                         if let Some(eng) = &r.engine {
                             let slot = eng.ai_status_slot();
-                            let rt_cb = rt.clone();
+                            let tx_cb = r.tx.clone();
                             spawn_import_local_model(path, slot, move |new_id| {
-                                if let Ok(mut r2) = rt_cb.lock() {
-                                    r2.select_preset(&new_id);
-                                }
+                                let _ = tx_cb.send(ControlEvent::SelectPreset(new_id));
                             });
                         }
                     }
@@ -591,12 +602,10 @@ impl VoiceCoverApp {
         if let Ok(r) = rt.lock() {
             if let Some(eng) = &r.engine {
                 let slot = eng.ai_status_slot();
-                let rt_cb = rt.clone();
+                let tx_cb = r.tx.clone();
                 self.model_url_input.clear();
                 spawn_import_model_url(url, slot, move |new_id| {
-                    if let Ok(mut r2) = rt_cb.lock() {
-                        r2.select_preset(&new_id);
-                    }
+                    let _ = tx_cb.send(ControlEvent::SelectPreset(new_id));
                 });
             }
         }
@@ -2134,18 +2143,13 @@ impl VoiceCoverApp {
                                     if let Some(eng) = &r.engine {
                                         let slot = eng.ai_status_slot();
                                         let id_cb = model_id_dl.clone();
-                                        let rt_cb = rt.clone();
+                                        let tx_cb = r.tx.clone();
                                         spawn_download_voice_model(
                                             model_id_dl.clone(),
                                             slot,
                                             move || {
-                                                if let Ok(r2) = rt_cb.lock() {
-                                                    if let Some(e2) = &r2.engine {
-                                                        // Trigger worker reload now that files exist
-                                                        e2.set_ai_model(None);
-                                                        e2.set_ai_model(Some(id_cb));
-                                                    }
-                                                }
+                                                // Trigger worker reload now that files exist
+                                                let _ = tx_cb.send(ControlEvent::ReloadAiModel(Some(id_cb)));
                                             },
                                         );
                                     }
@@ -2164,7 +2168,7 @@ impl VoiceCoverApp {
                     .gap(px(11.0))
                     .child(render_fader(
                         "sl-ai-pitch",
-                        "Pitch Transpose (Target ~220 Hz Female)",
+                        "Pitch Transpose (Target ~192 Hz Realistic Female)",
                         format!("{:+.1} st", ai_params.pitch_transpose),
                         ai_params.pitch_transpose,
                         -12.0,
@@ -2326,16 +2330,12 @@ impl VoiceCoverApp {
                                         if let Ok(r) = rt.lock() {
                                             if let Some(eng) = &r.engine {
                                                 let slot = eng.ai_status_slot();
-                                                let rt_cb = rt.clone();
+                                                let tx_cb = r.tx.clone();
                                                 spawn_download_model_index(
                                                     model_id_idx.clone(),
                                                     slot,
                                                     move || {
-                                                        if let Ok(r2) = rt_cb.lock() {
-                                                            if let Some(e2) = &r2.engine {
-                                                                e2.reload_ai_model();
-                                                            }
-                                                        }
+                                                        let _ = tx_cb.send(ControlEvent::ReloadAiModel(None));
                                                     },
                                                 );
                                             }
@@ -2984,6 +2984,20 @@ impl VoiceCoverApp {
                             }
                         }),
                         cx,
+                    ))
+                    .child(toggle_row(
+                        "tog-echo-cancel",
+                        "Speaker Echo Cancellation (AEC)",
+                        "Captures Windows speaker loopback to cancel Discord friends' voices before AI/DSP filtering (essential when using laptop speakers).",
+                        cfg.echo_cancel_enabled,
+                        Box::new(|this, _| {
+                            if let Ok(mut r) = this.runtime.lock() {
+                                r.config.echo_cancel_enabled = !r.config.echo_cancel_enabled;
+                                r.push_dsp_state();
+                                let _ = r.config.save();
+                            }
+                        }),
+                        cx,
                     )),
             )
             // AI Neural Engine & GPU Acceleration Card
@@ -3065,10 +3079,10 @@ impl VoiceCoverApp {
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(Theme::ink())
-                                    .child(if cfg!(target_os = "windows") {
-                                        "DirectML / CUDA Ready"
-                                    } else if cuda_ready {
+                                    .child(if cuda_ready {
                                         "NVIDIA CUDA 13 Ready"
+                                    } else if cfg!(target_os = "windows") {
+                                        "DirectML Only (Install CUDA 13 for ~25x Speedup)"
                                     } else {
                                         "CPU Fallback (CUDA 13 Not Installed)"
                                     }),
@@ -3097,7 +3111,7 @@ impl VoiceCoverApp {
                                 .child(msg),
                         )
                     })
-                    .when(cfg!(target_os = "linux") && !cuda_ready && !cuda_busy, |el| {
+                    .when((cfg!(target_os = "linux") || cfg!(target_os = "windows")) && !cuda_ready && !cuda_busy, |el| {
                         el.child(
                             div()
                                 .id("btn-enable-cuda")
@@ -3116,16 +3130,12 @@ impl VoiceCoverApp {
                                         let rt = this.runtime.clone();
                                         if let Ok(r) = rt.lock() {
                                             if let Some(eng) = &r.engine {
-                                                let rt_cb = rt.clone();
+                                                let tx_cb = r.tx.clone();
                                                 spawn_install_linux_cuda_runtime(
                                                     eng.ai_status_slot(),
                                                     move || {
                                                         // Hot-reload active AI model onto GPU without restarting!
-                                                        if let Ok(r2) = rt_cb.lock() {
-                                                            if let Some(e2) = &r2.engine {
-                                                                e2.reload_ai_model();
-                                                            }
-                                                        }
+                                                        let _ = tx_cb.send(ControlEvent::ReloadAiModel(None));
                                                     },
                                                 );
                                             }
@@ -3133,7 +3143,7 @@ impl VoiceCoverApp {
                                         cx.notify();
                                     }),
                                 )
-                                .child("Enable NVIDIA CUDA 13 Acceleration (No Sudo via uv)"),
+                                .child("Enable NVIDIA CUDA 13 Acceleration (via uv)"),
                         )
                     })
                     .child(

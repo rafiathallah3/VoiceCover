@@ -100,6 +100,7 @@ fn all_12_presets_are_stable_bounded_and_finite_under_stress() {
         mic_muted: false,
         denoise_enabled: true,
         noise_gate_enabled: true,
+        echo_cancel_enabled: false,
         noise_gate_threshold_db: -55.0,
         input_gain_db: 2.0,
     };
@@ -152,6 +153,7 @@ fn pitch_shifter_shifts_fundamental_accurately_for_kid_girl_deep_and_helium() {
         mic_muted: false,
         denoise_enabled: false,
         noise_gate_enabled: false,
+        echo_cancel_enabled: false,
         noise_gate_threshold_db: -60.0,
         input_gain_db: 0.0,
     };
@@ -211,6 +213,7 @@ fn lobby_2014_applies_headset_bandpass_and_keeps_peaks_safe() {
         mic_muted: false,
         denoise_enabled: false,
         noise_gate_enabled: false,
+        echo_cancel_enabled: false,
         noise_gate_threshold_db: -60.0,
         input_gain_db: 0.0,
     };
@@ -247,6 +250,7 @@ fn noise_cancellation_and_gate_suppress_stationary_background_noise() {
         mic_muted: false,
         denoise_enabled: true,
         noise_gate_enabled: true,
+        echo_cancel_enabled: false,
         noise_gate_threshold_db: -38.0,
         input_gain_db: 0.0,
     };
@@ -573,8 +577,82 @@ fn auto_pitch_calibration_computes_accurate_median_and_female_transpose() {
     let med = voicecover::ai::pitch::median_voiced_f0(&frames).unwrap();
     assert!((med - 130.0).abs() < 2.0, "got median {med}");
     let rec = voicecover::ai::pitch::recommended_female_transpose(med);
-    // 12 * log2(220 / 130) = +9.11 st -> rounds to +9.0 st
-    assert!((rec - 9.0).abs() < 0.51, "expected ~+9.0 st, got {rec}");
+    // 12 * log2(192 / 130) = +6.75 st -> rounds to +7.0 st
+    assert!((rec - 7.0).abs() < 0.51, "expected ~+7.0 st, got {rec}");
+
+    // Verify F0 soft-knee ceiling tames squeaky >250 Hz peaks while leaving normal speech untouched
+    let (_, pitchf) = voicecover::ai::pitch::f0_hz_to_rvc_tensors(&[130.0, 260.0], 2, 7.0);
+    assert!((pitchf[0] - 194.8).abs() < 4.0, "normal speech shifted accurately: {}", pitchf[0]);
+    assert!(pitchf[1] < 306.0 && pitchf[1] > 260.0, "high spike smoothly tamed: {}", pitchf[1]);
+}
+
+#[test]
+fn aec_cancels_delayed_speaker_echo_and_preserves_near_speech() {
+    let mut aec = voicecover::dsp::aec::AcousticEchoCanceller::new();
+    let total = FRAME_SIZE * 100; // 1.0 s
+    let delay = 960usize; // 20 ms acoustic speaker-to-mic delay
+
+    // Simulated Discord friend speaking through speakers (pseudo-random speech-band signal)
+    let mut rng = 0xCAFE_BABEu32;
+    let far_sig: Vec<f32> = (0..total)
+        .map(|i| {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            let n = (rng as f32 / u32::MAX as f32) * 2.0 - 1.0;
+            let t = i as f32 / SAMPLE_RATE;
+            0.22 * (2.0 * PI * 185.0 * t).sin() + 0.14 * n
+        })
+        .collect();
+
+    // Mic hears attenuated & delayed speaker echo (0.35x)
+    let mut near_echo_rms_in = 0.0f32;
+    let mut near_echo_rms_out = 0.0f32;
+    let mut far_frame = [0.0f32; FRAME_SIZE];
+    let mut near_frame = [0.0f32; FRAME_SIZE];
+
+    for f in 0..80 {
+        let start = f * FRAME_SIZE;
+        far_frame.copy_from_slice(&far_sig[start..start + FRAME_SIZE]);
+        for i in 0..FRAME_SIZE {
+            let idx = start + i;
+            near_frame[i] = if idx >= delay {
+                0.35 * far_sig[idx - delay]
+            } else {
+                0.0
+            };
+        }
+        let in_e: f32 = near_frame.iter().map(|s| s * s).sum();
+        aec.process_frame(&mut near_frame, &far_frame);
+        let out_e: f32 = near_frame.iter().map(|s| s * s).sum();
+        if f >= 40 {
+            near_echo_rms_in += in_e;
+            near_echo_rms_out += out_e;
+        }
+    }
+    let atten_db = 10.0 * (near_echo_rms_in / near_echo_rms_out.max(1e-12)).log10();
+    assert!(
+        atten_db > 18.0,
+        "AEC should suppress delayed speaker echo by >18 dB, got {atten_db:.1} dB"
+    );
+
+    // When speakers go silent, near-end speech passes cleanly untouched
+    let silent = [0.0f32; FRAME_SIZE];
+    for _ in 0..30 {
+        let mut s = [0.0f32; FRAME_SIZE];
+        aec.process_frame(&mut s, &silent);
+    }
+    let mut speech = [0.0f32; FRAME_SIZE];
+    for i in 0..FRAME_SIZE {
+        speech[i] = 0.30 * (2.0 * PI * 160.0 * i as f32 / SAMPLE_RATE).sin();
+    }
+    let before_rms = (speech.iter().map(|s| s * s).sum::<f32>() / FRAME_SIZE as f32).sqrt();
+    aec.process_frame(&mut speech, &silent);
+    let after_rms = (speech.iter().map(|s| s * s).sum::<f32>() / FRAME_SIZE as f32).sqrt();
+    assert!(
+        (after_rms - before_rms).abs() < 0.01,
+        "Near speech should pass untouched when speakers are silent ({before_rms} vs {after_rms})"
+    );
 }
 
 #[test]
@@ -584,7 +662,7 @@ fn legacy_ai_voice_params_json_deserializes_with_safe_defaults() {
     assert_eq!(parsed.pitch_transpose, 12.0);
     assert!((parsed.rms_mix_rate - 0.25).abs() < 1e-4);
     assert!((parsed.consonant_protect - 0.50).abs() < 1e-4);
-    assert!((parsed.index_rate - 0.20).abs() < 1e-4);
+    assert!((parsed.index_rate - 0.35).abs() < 1e-4);
     assert!((parsed.formant_shift - 0.0).abs() < 1e-4);
 }
 

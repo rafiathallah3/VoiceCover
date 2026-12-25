@@ -42,6 +42,7 @@ pub struct AppConfig {
     pub voice_changer_enabled: bool,
     pub denoise_enabled: bool,
     pub noise_gate_enabled: bool,
+    pub echo_cancel_enabled: bool,
     pub noise_gate_threshold_db: f32,
     pub input_gain_db: f32,
     pub monitor_volume: f32,
@@ -76,6 +77,7 @@ impl Default for AppConfig {
             voice_changer_enabled: true,
             denoise_enabled: true,
             noise_gate_enabled: true,
+            echo_cancel_enabled: true,
             noise_gate_threshold_db: -48.0,
             input_gain_db: 0.0,
             monitor_volume: 0.75,
@@ -135,6 +137,7 @@ impl AppConfig {
             mic_muted,
             denoise_enabled: self.denoise_enabled,
             noise_gate_enabled: self.noise_gate_enabled,
+            echo_cancel_enabled: self.echo_cancel_enabled,
             noise_gate_threshold_db: self.noise_gate_threshold_db,
             input_gain_db: self.input_gain_db,
         }

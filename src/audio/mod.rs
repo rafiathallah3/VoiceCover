@@ -55,7 +55,8 @@ impl AudioDeviceList {
     pub fn preferred_virtual_output(&self) -> Option<&AudioDeviceInfo> {
         self.virtual_outputs
             .iter()
-            .find(|d| d.is_vb_cable)
+            .find(|d| d.is_vb_cable && d.name.to_lowercase().contains("cable input"))
+            .or_else(|| self.virtual_outputs.iter().find(|d| d.is_vb_cable))
             .or_else(|| self.virtual_outputs.first())
     }
 }

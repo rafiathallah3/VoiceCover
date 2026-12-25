@@ -602,6 +602,99 @@ pub fn preload_local_cuda_libs() {
     }
 }
 
+/// Registers and preloads local Windows CUDA 13 + cuDNN 9 DLLs from `%LOCALAPPDATA%\VoiceCover\...\cuda\`
+/// so ORT's `onnxruntime_providers_cuda.dll` binds immediately (even after mid-session 1-click install).
+#[cfg(target_os = "windows")]
+pub fn preload_local_cuda_libs() {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static LOADED: AtomicBool = AtomicBool::new(false);
+    if LOADED.load(Ordering::Acquire) {
+        return;
+    }
+
+    let cuda_dir = catalog::cuda_runtime_dir();
+    if !cuda_dir.exists() {
+        return;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetDllDirectoryW(lp_path_name: *const u16) -> i32;
+        fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut std::ffi::c_void;
+    }
+
+    let to_wide = |s: &OsStr| -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    };
+
+    let dir_wide = to_wide(cuda_dir.as_os_str());
+    unsafe {
+        let _ = SetDllDirectoryW(dir_wide.as_ptr());
+    }
+
+    let load_one = |path: &Path| -> bool {
+        let w = to_wide(path.as_os_str());
+        let h = unsafe { LoadLibraryW(w.as_ptr()) };
+        if h.is_null() {
+            warn!(lib = %path.display(), "Failed to preload Windows CUDA DLL");
+            false
+        } else {
+            true
+        }
+    };
+
+    let ordered = [
+        "cudart64_13.dll",
+        "nvJitLink_130_0.dll",
+        "cublasLt64_13.dll",
+        "cublas64_13.dll",
+        "cufft64_12.dll",
+        "curand64_10.dll",
+        "cudnn64_9.dll",
+        "cudnn_ops64_9.dll",
+        "cudnn_cnn64_9.dll",
+        "cudnn_adv64_9.dll",
+        "cudnn_graph64_9.dll",
+        "cudnn_heuristic64_9.dll",
+        "cudnn_engines_precompiled64_9.dll",
+        "cudnn_engines_runtime_compiled64_9.dll",
+    ];
+
+    let mut loaded_cublas = false;
+    let mut loaded_cudnn = false;
+    for name in ordered {
+        let p = cuda_dir.join(name);
+        if p.exists() && load_one(&p) {
+            if name == "cublas64_13.dll" {
+                loaded_cublas = true;
+            }
+            if name == "cudnn64_9.dll" {
+                loaded_cudnn = true;
+            }
+        }
+    }
+
+    if let Ok(entries) = std::fs::read_dir(&cuda_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                let lower = name.to_ascii_lowercase();
+                if lower.ends_with(".dll") && !ordered.iter().any(|o| o.eq_ignore_ascii_case(name)) {
+                    load_one(&p);
+                }
+            }
+        }
+    }
+
+    if loaded_cublas && loaded_cudnn {
+        info!(dir = %cuda_dir.display(), "Preloaded local Windows CUDA 13 + cuDNN 9 DLLs");
+        LOADED.store(true, Ordering::Release);
+    }
+}
+
 fn extract_audio_f32(val: &ort::value::Value) -> Result<Vec<f32>> {
     if let Ok((_, slice)) = val.try_extract_tensor::<f32>() {
         return Ok(slice.to_vec());
@@ -667,6 +760,7 @@ fn load_onnx_session(path: &Path) -> Result<(Session, String)> {
                 })
                 .and_then(|b| {
                     b.with_execution_providers([ort::ep::CUDA::default()
+                        .with_tf32(true)
                         .build()
                         .error_on_failure()])
                     .map_err(|e| anyhow!("{e}"))
@@ -688,23 +782,51 @@ fn load_onnx_session(path: &Path) -> Result<(Session, String)> {
 
     #[cfg(target_os = "windows")]
     {
-        let gpu_attempt = Session::builder(&env)
+        if catalog::is_cuda_runtime_available() {
+            preload_local_cuda_libs();
+            let cuda_attempt = Session::builder(&env)
+                .map_err(|e| anyhow!("{e}"))
+                .and_then(|b| {
+                    b.with_optimization_level(GraphOptimizationLevel::Level3)
+                        .map_err(|e| anyhow!("{e}"))
+                })
+                .and_then(|b| {
+                    b.with_execution_providers([ort::ep::CUDA::default()
+                        .with_tf32(true)
+                        .build()
+                        .error_on_failure()])
+                    .map_err(|e| anyhow!("{e}"))
+                })
+                .and_then(|mut b| b.commit_from_file(path).map_err(|e| anyhow!("{e}")));
+
+            match cuda_attempt {
+                Ok(sess) => return Ok((sess, "NVIDIA CUDA".into())),
+                Err(e) => {
+                    warn!(
+                        model = %path.display(),
+                        err = %e,
+                        "Windows CUDA EP registration failed, falling back to DirectML"
+                    );
+                }
+            }
+        }
+
+        let dml_attempt = Session::builder(&env)
             .map_err(|e| anyhow!("{e}"))
             .and_then(|b| {
                 b.with_optimization_level(GraphOptimizationLevel::Level3)
                     .map_err(|e| anyhow!("{e}"))
             })
             .and_then(|b| {
-                b.with_execution_providers([
-                    ort::ep::CUDA::default().build(),
-                    ort::ep::DirectML::default().build().error_on_failure(),
-                ])
+                b.with_execution_providers([ort::ep::DirectML::default()
+                    .build()
+                    .error_on_failure()])
                 .map_err(|e| anyhow!("{e}"))
             })
             .and_then(|mut b| b.commit_from_file(path).map_err(|e| anyhow!("{e}")));
 
-        if let Ok(sess) = gpu_attempt {
-            return Ok((sess, "GPU (DirectML/CUDA)".into()));
+        if let Ok(sess) = dml_attempt {
+            return Ok((sess, "DirectML (Slow)".into()));
         }
     }
 
